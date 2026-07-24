@@ -550,8 +550,11 @@ int game_run(Config *cfg, Catalog *cat) {
         long rp_avail = journal.rp - sv.rp_spent;
 
         if (screen == SCR_MENU) {
-            // tonight's sky at ~22:30 local, wheeling very slowly
-            double mjd = sv.today + 0.17 + 10.5 / 24.0 + GetTime() / 1200.0;
+            // tonight's sky at ~23:00 local; the wobble is bounded so the
+            // backdrop can never drift into daylight no matter how long the
+            // app has been running
+            double mjd = sv.today + 0.17 + 11.0 / 24.0
+                       + sin(GetTime() * 0.01) * 0.007;
             BeginDrawing();
             chart_draw(&menu_sky, cat, cfg, mjd, NULL, NULL, NULL, NULL, 2);
             DrawRectangle(0, 0, GetScreenWidth(), GetScreenHeight(),
