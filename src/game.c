@@ -1161,6 +1161,38 @@ int game_run(Config *cfg, Catalog *cat) {
                     eyepiece_on_swap(&eps, (unsigned)(ep_i * 7919 + scope_i));
                 }
                 if (act.to_chart) in_eyepiece = false;
+
+                // tonight's plan, glanceable while observing (under the finder)
+                if (sv.targets[0]) {
+                    int py2 = 258;
+                    DrawText("PLAN", 16, py2 - 14, 10, (Color){ 150, 158, 175, 255 });
+                    char tmp2[256];
+                    snprintf(tmp2, sizeof tmp2, "%s", sv.targets);
+                    int prow = 0;
+                    for (char *tok = strtok(tmp2, ","); tok && prow < 10;
+                         tok = strtok(NULL, ",")) {
+                        const Dso *td = NULL;
+                        for (int i2 = 0; i2 < cat->ndsos && !td; i2++)
+                            if (!strcmp(cat->dsos[i2].id, tok)) td = &cat->dsos[i2];
+                        for (int i2 = 0; i2 < cat->ndbls && !td; i2++)
+                            if (!strcmp(cat->dbl_dsos[i2].id, tok))
+                                td = &cat->dbl_dsos[i2];
+                        if (!td) continue;
+                        double talt, taz;
+                        astro_altaz_from_j2000(jd, cfg->longitude, cfg->latitude,
+                                               td->ra, td->dec, &talt, &taz);
+                        bool got = journal_ever_logged(&journal, td->id);
+                        Color rc = got ? (Color){ 110, 170, 110, 255 }
+                                 : talt > 20 ? (Color){ 190, 210, 190, 255 }
+                                 : talt > 0 ? (Color){ 200, 190, 150, 255 }
+                                            : (Color){ 120, 116, 120, 255 };
+                        DrawText(TextFormat("%s %s", got ? "*" : " ", td->id),
+                                 16, py2 + prow * 15, 10, rc);
+                        DrawText(talt > 0 ? TextFormat("%.0f", talt) : "set",
+                                 118, py2 + prow * 15, 10, rc);
+                        prow++;
+                    }
+                }
                 if (act.sync_clicked) {
                     goto_synced = true;
                     snprintf(toast, sizeof toast, "GoTo synced - pointing tightened");
