@@ -152,8 +152,10 @@ Setup: copy `zig-out/first-light/` to the test machine. Fresh start = delete
       dark site), M33/M101 mottling (200mm+ dark site).
 
 ## 13. Front door & per-save observers (new)
-- [ ] Main menu: tonight's sky behind the title; Continue only with a save
-      (shows its calendar date); Quit works; calendar "Save & menu" returns.
+- [ ] Main menu: tonight's sky fills the frame behind the title (no HUD, no
+      label clutter); THREE save slots each show site + date when occupied,
+      "begin a new observer" when empty; reset button per occupied slot; a
+      legacy save.txt is migrated to slot 1; slots have separate logbooks.
 - [ ] New game: presets fill the form; custom site name/lat/lon/Bortle stick
       (check the chart HUD shows your Bortle + sensible local time; non-US
       sites show "LT"). Beginner start = eyes only; Hobbyist = 60mm + 7x50s +

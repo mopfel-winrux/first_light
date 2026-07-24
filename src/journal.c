@@ -6,6 +6,7 @@
 void journal_init(Journal *j, const char *path) {
     memset(j, 0, sizeof *j);
     j->dwell_need_s = 20.0;
+    snprintf(j->path, sizeof j->path, "%s", path);
     FILE *f = fopen(path, "r");
     if (!f) return;
     char line[256];
@@ -84,7 +85,7 @@ static long type_base_rp(const char *type) {
     return 10; // OC and the rest
 }
 
-long journal_log_i(Journal *j, int i, const char *path, double jd,
+long journal_log_i(Journal *j, int i, double jd,
                    const Loadout *l, float bortle, float seeing, float rp_mult) {
     if (!journal_ready_i(j, i)) return 0;
     const Dso *d = j->track[i].dso;
@@ -106,7 +107,7 @@ long journal_log_i(Journal *j, int i, const char *path, double jd,
     if (rp < 1) rp = 1;
     j->rp += rp;
 
-    FILE *f = fopen(path, "a");
+    FILE *f = fopen(j->path, "a");
     if (f) {
         if (ftell(f) == 0)
             fprintf(f, "date_utc,id,rp,scope,eyepiece,filter,bortle,seeing\n");
@@ -124,13 +125,13 @@ long journal_log_i(Journal *j, int i, const char *path, double jd,
     return rp;
 }
 
-long journal_award(Journal *j, const char *path, double jd, const char *id,
-                   long rp, const char *what) {
+long journal_award(Journal *j, double jd, const char *id, long rp,
+                   const char *what) {
     if (journal_ever_logged(j, id)) return 0;
     if (j->nlogged < 512)
         snprintf(j->logged_ids[j->nlogged++], 16, "%s", id);
     j->rp += rp;
-    FILE *f = fopen(path, "a");
+    FILE *f = fopen(j->path, "a");
     if (f) {
         if (ftell(f) == 0)
             fprintf(f, "date_utc,id,rp,scope,eyepiece,filter,bortle,seeing\n");

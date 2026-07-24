@@ -94,6 +94,7 @@ void chart_init(ChartView *v) {
     v->center_az = 180.0;  // face south
     v->center_alt = 35.0;
     v->scale = 500.0;
+    v->hide_hud = false;
     v->show_conlines = true;
     v->show_labels = true;
     v->show_dsos = true;
@@ -429,6 +430,7 @@ void chart_draw(const ChartView *v, const Catalog *cat, const Config *cfg,
     if (mnt && optics) draw_scope_marker(&p, mnt, optics);
 
     // HUD
+    if (v->hide_hud) return;
     int y, mo, d, hh, mi, ss;
     const char *tzl = "LT";
     double off = astro_local_offset_hours(jd, cfg->longitude, &tzl);

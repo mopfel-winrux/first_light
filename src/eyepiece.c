@@ -1066,7 +1066,7 @@ long eyepiece_frame(EyepieceState *e, const Catalog *cat, const Config *cfg,
                     e->quiz_open = true;
                     e->quiz_dso = just;
                 } else {
-                    long got = journal_log_i(jr, i, "observations.csv", jd, l,
+                    long got = journal_log_i(jr, i, jd, l,
                                              sky->bortle, sky->seeing_arcsec, 1.0f);
                     earned += got;
                     if (got > 0 && act) act->logged = just;
@@ -1214,7 +1214,7 @@ long eyepiece_frame(EyepieceState *e, const Catalog *cat, const Config *cfg,
                 if (mult < 0.6f) mult = 0.6f;
                 if (mult > 2.0f) mult = 2.0f;
                 const Dso *just = e->quiz_dso;
-                long got = journal_log_i(jr, qi, "observations.csv", jd, l,
+                long got = journal_log_i(jr, qi, jd, l,
                                          sky->bortle, sky->seeing_arcsec, mult);
                 earned += got;
                 if (got > 0 && act) act->logged = just;
@@ -1222,7 +1222,7 @@ long eyepiece_frame(EyepieceState *e, const Catalog *cat, const Config *cfg,
             }
             if (ui_button((Rectangle){ (float)(qx + 152), by2, 100, 28 }, "Skip quiz")) {
                 const Dso *just = e->quiz_dso;
-                long got = journal_log_i(jr, qi, "observations.csv", jd, l,
+                long got = journal_log_i(jr, qi, jd, l,
                                          sky->bortle, sky->seeing_arcsec, 1.0f);
                 earned += got;
                 if (got > 0 && act) act->logged = just;

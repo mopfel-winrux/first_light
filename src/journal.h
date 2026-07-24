@@ -28,6 +28,7 @@ typedef struct {
     Track track[JOURNAL_MAX_TRACK];
     int ntrack;
     double dwell_need_s;
+    char path[32];            // this save's logbook file
 } Journal;
 
 void journal_init(Journal *j, const char *path);
@@ -47,12 +48,12 @@ bool journal_ready_i(const Journal *j, int i);
 
 // Commit tracked entry i: computes RP, appends to file, removes the entry.
 // rp_mult scales the payout (detail-spotting bonus; 1.0 = plain log).
-long journal_log_i(Journal *j, int i, const char *path, double jd,
+long journal_log_i(Journal *j, int i, double jd,
                    const Loadout *l, float bortle, float seeing, float rp_mult);
 
 // Non-observation award (e.g. learning a constellation): appends a row,
 // marks id as earned (one-time), adds RP. Returns rp, or 0 if already earned.
-long journal_award(Journal *j, const char *path, double jd, const char *id,
-                   long rp, const char *what);
+long journal_award(Journal *j, double jd, const char *id, long rp,
+                   const char *what);
 
 #endif

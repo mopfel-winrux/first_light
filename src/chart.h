@@ -13,6 +13,7 @@ typedef struct {
     double center_az, center_alt;  // view center, degrees
     double scale;                  // pixels per radian (stereographic)
     bool show_conlines, show_labels, show_dsos;
+    bool hide_hud;                 // menu backdrop: skip the info bar
     bool dragging;
 } ChartView;
 

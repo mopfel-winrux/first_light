@@ -310,6 +310,36 @@ static void draw_finder_map(const Catalog *cat, const Dso *d, int ci, Rectangle 
     #undef FM_PROJ
 }
 
+static int best_scope(unsigned owned);
+static int lowest_power_ep(unsigned owned);
+
+// Bring a loaded/created save to life: site, logbook, knowledge, gear, mount.
+static void activate_save(Config *cfg, const Catalog *cat, Save *sv, Journal *jr,
+                          bool *con_learned, int *scope_i, int *ep_i,
+                          Loadout *gear, Mount *mnt, EyepieceState *eps,
+                          const char *obs_path) {
+    sv->owned_scopes |= 1u << 12; // you always own your eyes
+    if (sv->lat != 0 || sv->lon != 0) {
+        cfg->latitude = sv->lat;
+        cfg->longitude = sv->lon;
+        if (sv->bortle > 0) cfg->home_bortle = sv->bortle;
+    }
+    journal_init(jr, obs_path);
+    jr->dwell_need_s = cfg->log_dwell_seconds;
+    for (int i = 0; i < 128; i++)
+        con_learned[i] = i < cat->ncons && save_is_learned(sv, cat->cons[i].con);
+    *scope_i = best_scope(sv->owned_scopes);
+    *ep_i = lowest_power_ep(sv->owned_eps);
+    gear->scope = &OPTICS_SCOPES[*scope_i];
+    gear->ep = &OPTICS_EYEPIECES[*ep_i];
+    gear->filter = FILT_NONE;
+    mount_init(mnt);
+    mount_set_mode(mnt, sv->mount_level >= 2 ? MOUNT_EQ_TRACK
+                       : sv->mount_level == 1 ? MOUNT_EQ : MOUNT_ALTAZ);
+    eyepiece_init(eps, 1);
+    events_init(sv->world_seed);
+}
+
 // Polaris (HYG): the alignment mini-game's guide star.
 #define POLARIS_RA 37.95
 #define POLARIS_OFF 0.74   // degrees from the true pole
@@ -340,34 +370,26 @@ int game_run(Config *cfg, Catalog *cat) {
     Save sv;
     double now = cfg->start_jd > 0 ? cfg->start_jd
                                    : astro_jd_from_unix((double)time(NULL));
-    bool have_save = save_load(&sv, "save.txt");
-    if (!have_save) save_defaults(&sv, now);
-    sv.owned_scopes |= 1u << 12; // you always own your eyes
-    if (sv.lat != 0 || sv.lon != 0) { // the save's observer site wins
-        cfg->latitude = sv.lat;
-        cfg->longitude = sv.lon;
-        if (sv.bortle > 0) cfg->home_bortle = sv.bortle;
+    // three save slots; a legacy single save becomes slot 1
+    if (FileExists("save.txt") && !FileExists("save1.txt")) {
+        rename("save.txt", "save1.txt");
+        rename("observations.csv", "observations1.csv");
     }
+    int slot = 1;
+    char save_path[16], obs_path[24];
+    snprintf(save_path, sizeof save_path, "save%d.txt", slot);
+    snprintf(obs_path, sizeof obs_path, "observations%d.csv", slot);
+    bool have_save = save_load(&sv, save_path);
+    if (!have_save) save_defaults(&sv, now);
 
-    events_init(sv.world_seed);
     Journal journal;
-    journal_init(&journal, "observations.csv");
-    journal.dwell_need_s = cfg->log_dwell_seconds;
-
     Mount mnt;
-    mount_init(&mnt);
-    mount_set_mode(&mnt, sv.mount_level >= 2 ? MOUNT_EQ_TRACK
-                        : sv.mount_level == 1 ? MOUNT_EQ : MOUNT_ALTAZ);
-
-    int scope_i = best_scope(sv.owned_scopes);
-    int ep_i = lowest_power_ep(sv.owned_eps);
-    Loadout gear = { &OPTICS_SCOPES[scope_i], &OPTICS_EYEPIECES[ep_i], FILT_NONE };
-
-    bool con_learned[128] = { false };
-    for (int i = 0; i < cat->ncons && i < 128; i++)
-        con_learned[i] = save_is_learned(&sv, cat->cons[i].con);
+    int scope_i, ep_i;
+    Loadout gear;
+    bool con_learned[128];
     EyepieceState eps;
-    eyepiece_init(&eps, 1);
+    activate_save(cfg, cat, &sv, &journal, con_learned, &scope_i, &ep_i,
+                  &gear, &mnt, &eps, obs_path);
 
     ChartView chart;
     chart_init(&chart);
@@ -382,8 +404,11 @@ int game_run(Config *cfg, Catalog *cat) {
     snprintf(ng_lon, sizeof ng_lon, "-80.537");
     ChartView menu_sky;
     chart_init(&menu_sky);
-    menu_sky.center_alt = 45;
-    menu_sky.scale = 420;
+    menu_sky.center_alt = 52;
+    menu_sky.scale = 980;
+    menu_sky.hide_hud = true;
+    menu_sky.show_dsos = false;
+    menu_sky.show_labels = false;
     int sel = 0, shop_sel = 0, journal_sel = 0;
     bool skip_confirm = false;
     bool in_eyepiece = false;
@@ -456,24 +481,47 @@ int game_run(Config *cfg, Catalog *cat) {
             const char *tag = "learn the night sky, one eyepiece at a time";
             DrawText(tag, mx - MeasureText(tag, 14) / 2, 184, 14,
                      (Color){ 160, 170, 190, 255 });
-            float bw = 240, bx2 = mx - bw / 2, by3 = 280;
-            if (have_save) {
-                int yy, mm, dd, hh2, mi2, ss2;
-                astro_jd_to_civil(sv.today + 0.5, &yy, &mm, &dd, &hh2, &mi2, &ss2);
-                if (ui_button((Rectangle){ bx2, by3, bw, 44 },
-                              TextFormat("Continue - %04d-%02d-%02d", yy, mm, dd)))
-                    screen = SCR_CALENDAR;
-                by3 += 56;
+            float bw = 380, bx2 = mx - bw / 2, by3 = 250;
+            for (int sl = 1; sl <= 3; sl++) {
+                char sp2[16];
+                snprintf(sp2, sizeof sp2, "save%d.txt", sl);
+                Save peek;
+                bool occ = save_load(&peek, sp2);
+                if (occ) {
+                    int yy, mm, dd, hh2, mi2, ss2;
+                    astro_jd_to_civil(peek.today + 0.5, &yy, &mm, &dd, &hh2, &mi2, &ss2);
+                    if (ui_button((Rectangle){ bx2, by3, bw - 74, 44 },
+                                  TextFormat("%d: %s  %04d-%02d-%02d", sl,
+                                             peek.site[0] ? peek.site : "observer",
+                                             yy, mm, dd))) {
+                        slot = sl;
+                        snprintf(save_path, sizeof save_path, "save%d.txt", sl);
+                        snprintf(obs_path, sizeof obs_path, "observations%d.csv", sl);
+                        save_load(&sv, save_path);
+                        activate_save(cfg, cat, &sv, &journal, con_learned,
+                                      &scope_i, &ep_i, &gear, &mnt, &eps, obs_path);
+                        sel = 0;
+                        screen = SCR_CALENDAR;
+                    }
+                    if (ui_button((Rectangle){ bx2 + bw - 66, by3, 66, 44 }, "reset")) {
+                        slot = sl;
+                        ng_confirm = false;
+                        screen = SCR_NEWGAME;
+                    }
+                } else {
+                    if (ui_button((Rectangle){ bx2, by3, bw, 44 },
+                                  TextFormat("%d: empty - begin a new observer", sl))) {
+                        slot = sl;
+                        ng_confirm = false;
+                        screen = SCR_NEWGAME;
+                    }
+                }
+                by3 += 54;
             }
-            if (ui_button((Rectangle){ bx2, by3, bw, 44 }, "New game")) {
-                screen = SCR_NEWGAME;
-                ng_confirm = false;
-            }
-            by3 += 56;
-            if (ui_button((Rectangle){ bx2, by3, bw, 44 }, "Settings"))
+            by3 += 8;
+            if (ui_button((Rectangle){ bx2, by3, 180, 40 }, "Settings"))
                 screen = SCR_SETTINGS;
-            by3 += 56;
-            if (ui_button((Rectangle){ bx2, by3, bw, 44 }, "Quit")) break;
+            if (ui_button((Rectangle){ bx2 + bw - 180, by3, 180, 40 }, "Quit")) break;
             DrawText(TextFormat("observer: %s (%.2f, %.2f)  Bortle %d",
                                 sv.site, sv.lat, sv.lon,
                                 sv.bortle > 0 ? sv.bortle : cfg->home_bortle),
@@ -556,7 +604,10 @@ int game_run(Config *cfg, Catalog *cat) {
             if (!valid)
                 DrawText("latitude/longitude out of range", 24, 430, 10,
                          (Color){ 220, 130, 90, 255 });
-            if (have_save && !ng_confirm) {
+            char ng_sp[16];
+            snprintf(ng_sp, sizeof ng_sp, "save%d.txt", slot);
+            bool ng_occupied = FileExists(ng_sp);
+            if (ng_occupied && !ng_confirm) {
                 if (ui_button((Rectangle){ 24, 452, 260, 36 }, "Start (erases current save!)")
                     && valid)
                     ng_confirm = true;
@@ -564,6 +615,8 @@ int game_run(Config *cfg, Catalog *cat) {
                 if (ui_button((Rectangle){ 24, 452, 260, 36 },
                               ng_confirm ? "Really start over?" : "Start observing")
                     && valid) {
+                    snprintf(save_path, sizeof save_path, "save%d.txt", slot);
+                    snprintf(obs_path, sizeof obs_path, "observations%d.csv", slot);
                     save_defaults(&sv, now);
                     snprintf(sv.site, sizeof sv.site, "%s", ng_site);
                     sv.lat = plat;
@@ -577,19 +630,11 @@ int game_run(Config *cfg, Catalog *cat) {
                     cfg->latitude = sv.lat;
                     cfg->longitude = sv.lon;
                     cfg->home_bortle = sv.bortle;
-                    FILE *tf = fopen("observations.csv", "w");
+                    FILE *tf = fopen(obs_path, "w");
                     if (tf) fclose(tf); // fresh logbook
-                    journal_init(&journal, "observations.csv");
-                    journal.dwell_need_s = cfg->log_dwell_seconds;
-                    for (int i = 0; i < 128; i++) con_learned[i] = false;
-                    scope_i = best_scope(sv.owned_scopes);
-                    ep_i = lowest_power_ep(sv.owned_eps);
-                    gear.scope = &OPTICS_SCOPES[scope_i];
-                    gear.ep = &OPTICS_EYEPIECES[ep_i];
-                    gear.filter = FILT_NONE;
-                    mount_init(&mnt);
-                    events_init(sv.world_seed);
-                    save_write(&sv, "save.txt");
+                    save_write(&sv, save_path);
+                    activate_save(cfg, cat, &sv, &journal, con_learned, &scope_i,
+                                  &ep_i, &gear, &mnt, &eps, obs_path);
                     have_save = true;
                     sel = 0;
                     screen = SCR_CALENDAR;
@@ -786,7 +831,7 @@ int game_run(Config *cfg, Catalog *cat) {
             // ---------- act ----------
             if (do_journal) { screen = SCR_JOURNAL; continue; }
             if (do_shop) { screen = SCR_SHOP; shop_sel = 0; continue; }
-            if (do_quit) { save_write(&sv, "save.txt"); screen = SCR_MENU; continue; }
+            if (do_quit) { save_write(&sv, save_path); screen = SCR_MENU; continue; }
             if (do_observe) {
                 if (sel > 0 && !skip_confirm) {
                     skip_confirm = true;
@@ -1147,8 +1192,7 @@ int game_run(Config *cfg, Catalog *cat) {
                         met_slot = (met_slot + 1) % 6;
                         met_seen++;
                         if (met_seen == 8) {
-                            long got = journal_award(&journal, "observations.csv",
-                                                     jd, shw->name, 60, "naked eye");
+                            long got = journal_award(&journal, jd, shw->name, 60, "naked eye");
                             snprintf(toast, sizeof toast,
                                      got ? "%s meteor shower observed! +60 RP"
                                          : "%s putting on a show", shw->name);
@@ -1193,8 +1237,7 @@ int game_run(Config *cfg, Catalog *cat) {
                         DrawCircleV(is2, 3.5f, (Color){ 255, 250, 230, 255 });
                         DrawText("ISS", (int)is2.x + 7, (int)is2.y - 4, 10,
                                  (Color){ 230, 220, 180, 220 });
-                        long got = journal_award(&journal, "observations.csv", jd,
-                                                 "ISS", 40, "naked eye");
+                        long got = journal_award(&journal, jd, "ISS", 40, "naked eye");
                         if (got) {
                             snprintf(toast, sizeof toast,
                                      "ISS pass logged! +40 RP");
@@ -1301,7 +1344,7 @@ int game_run(Config *cfg, Catalog *cat) {
 
             if (over) {
                 sv.today += 1;
-                save_write(&sv, "save.txt");
+                save_write(&sv, save_path);
                 screen = SCR_CALENDAR;
                 sel = 0;
             }
@@ -1442,9 +1485,8 @@ int game_run(Config *cfg, Catalog *cat) {
                 trace_done_t = 1.6f;
                 con_learned[trace_con] = true;
                 save_learn(&sv, cn->con);
-                save_write(&sv, "save.txt");
-                long got = journal_award(&journal, "observations.csv", jd,
-                                         cn->con, 25, "star chart");
+                save_write(&sv, save_path);
+                long got = journal_award(&journal, jd, cn->con, 25, "star chart");
                 snprintf(toast, sizeof toast, "%s learned!%s", cn->name,
                          got ? " +25 RP" : "");
                 toast_t = 4;
@@ -1516,7 +1558,7 @@ int game_run(Config *cfg, Catalog *cat) {
                         break;
                     case IT_ACC:    sv.owned_acc |= 1u << cur->index; break;
                 }
-                save_write(&sv, "save.txt");
+                save_write(&sv, save_path);
             }
             if (do_back) screen = SCR_CALENDAR;
 
@@ -1637,7 +1679,7 @@ int game_run(Config *cfg, Catalog *cat) {
                               save_has_target(&sv, d->id) ? "Remove from plan"
                                                           : "Add to plan")) {
                     save_toggle_target(&sv, d->id);
-                    save_write(&sv, "save.txt");
+                    save_write(&sv, save_path);
                 }
 
                 // where it sits in the sky: mini finder chart
@@ -1679,6 +1721,6 @@ int game_run(Config *cfg, Catalog *cat) {
         }
     }
 
-    save_write(&sv, "save.txt");
+    save_write(&sv, save_path);
     return 0;
 }
