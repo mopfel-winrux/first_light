@@ -884,10 +884,14 @@ long eyepiece_frame(EyepieceState *e, const Catalog *cat, const Config *cfg,
                 DrawCircleV(sc, R, c2);
             }
 
-            // observation tracking (planets are bright, easy targets)
-            float vis = t_limit - sol[i].mag;
-            if (vis > 6) vis = 6;
-            if (vis < 0.4f) vis = 0.4f;
+            // Observation tracking. Payout difficulty scales with how small
+            // and elusive the body is (Neptune >> Venus); the Moon is exempt —
+            // its RP lives in the surface-feature system.
+            //           Moon Mercury Venus Mars Jupiter Saturn Uranus Neptune
+            static const float SOLVIS[8] = { 5.0f, 1.2f, 4.5f, 2.5f,
+                                             4.0f, 3.5f, 1.0f, 0.6f };
+            if (sol[i].mag + star_loss > t_limit + 0.6f) continue; // not visible
+            float vis = SOLVIS[i];
             float keep_r = journal_is_tracked(jr, &sdso[i]) ? 0.75f : 0.55f;
             if (dist < keep_r * Rpx) {
                 float rate = 0.45f + 0.35f * vis;
