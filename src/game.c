@@ -35,9 +35,9 @@ typedef struct {
 } ShopItem;
 
 static const ShopItem SHOP[] = {
-    { IT_SCOPE, 0, 600,   "your first telescope (25+10mm eyepieces included)" },
     { IT_SCOPE, 10, 150,  "grab-and-go: huge fields, both eyes" },
     { IT_SCOPE, 11, 400,  "big binos: comet & Milky Way sweeper" },
+    { IT_SCOPE, 0, 600,   "your first telescope (25+10mm eyepieces included)" },
     { IT_SCOPE, 1, 900,   "sharper glass, wider fields" },
     { IT_SCOPE, 2, 1600,  "first real aperture jump" },
     { IT_SCOPE, 3, 2800,  "the classic light bucket" },
