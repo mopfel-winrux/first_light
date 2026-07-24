@@ -409,7 +409,7 @@ int game_run(Config *cfg, Catalog *cat) {
     menu_sky.hide_hud = true;
     menu_sky.show_dsos = false;
     menu_sky.show_labels = false;
-    int sel = 0, shop_sel = 0, journal_sel = 0;
+    int sel = 0, shop_sel = 0, journal_sel = 0, shop_tab = 0;
     bool skip_confirm = false;
     bool in_eyepiece = false;
     double jd = 0, night_end = 0;
@@ -1507,25 +1507,47 @@ int game_run(Config *cfg, Catalog *cat) {
         } else if (screen == SCR_SHOP) {
             bool do_back = IsKeyPressed(KEY_ESCAPE) || IsKeyPressed(KEY_S);
             bool do_buy = IsKeyPressed(KEY_ENTER);
-            if (IsKeyPressed(KEY_DOWN)) shop_sel = (shop_sel + 1) % NSHOP;
-            if (IsKeyPressed(KEY_UP)) shop_sel = (shop_sel + NSHOP - 1) % NSHOP;
+
+            static const char *TABS[5] = { "Scopes", "Eyepieces", "Filters",
+                                           "Mounts", "Extras" };
+            static const ItemKind TABKIND[5] = { IT_SCOPE, IT_EP, IT_FILTER,
+                                                 IT_MOUNT, IT_ACC };
+            int vis[NSHOP], nvis = 0;
+            for (int i = 0; i < NSHOP; i++)
+                if (SHOP[i].kind == TABKIND[shop_tab]) vis[nvis++] = i;
+            // keep the selection inside the current tab
+            bool selvis = false;
+            for (int i = 0; i < nvis; i++)
+                if (vis[i] == shop_sel) selvis = true;
+            if (!selvis && nvis) shop_sel = vis[0];
+            if (IsKeyPressed(KEY_DOWN) || IsKeyPressed(KEY_UP)) {
+                int pos = 0;
+                for (int i = 0; i < nvis; i++)
+                    if (vis[i] == shop_sel) pos = i;
+                pos = (pos + (IsKeyPressed(KEY_DOWN) ? 1 : nvis - 1)) % (nvis ? nvis : 1);
+                if (nvis) shop_sel = vis[pos];
+            }
 
             BeginDrawing();
             ui_frame_start();
             ClearBackground((Color){ 14, 16, 22, 255 });
             DrawText(TextFormat("SHOP        RP %ld", rp_avail), 24, 20, 20, RAYWHITE);
-            for (int i = 0; i < NSHOP; i++) {
-                const ShopItem *it = &SHOP[i];
+            for (int t = 0; t < 5; t++)
+                if (ui_button((Rectangle){ (float)(24 + t * 112), 52, 104, 28 },
+                              t == shop_tab ? TextFormat("[%s]", TABS[t]) : TABS[t]))
+                    shop_tab = t;
+            for (int i = 0; i < nvis; i++) {
+                const ShopItem *it = &SHOP[vis[i]];
                 bool owned = item_owned(&sv, it);
                 Color c = owned ? (Color){ 110, 170, 110, 255 }
                         : rp_avail >= it->price ? RAYWHITE : (Color){ 110, 116, 130, 255 };
-                Rectangle row = { 20, (float)(58 + i * 26), (float)GetScreenWidth() - 340, 24 };
+                Rectangle row = { 20, (float)(94 + i * 28), (float)GetScreenWidth() - 340, 25 };
                 if (ui_row(row, item_name(it),
                            owned ? "owned" : TextFormat("%ld RP", it->price),
-                           i == shop_sel, c))
-                    shop_sel = i;
+                           vis[i] == shop_sel, c))
+                    shop_sel = vis[i];
                 DrawText(it->note, (int)row.x + (int)row.width + 12,
-                         (int)row.y + 7, 10, (Color){ 130, 138, 155, 255 });
+                         (int)row.y + 8, 10, (Color){ 130, 138, 155, 255 });
             }
             const ShopItem *cur = &SHOP[shop_sel];
             bool prereq_ok = cur->kind != IT_MOUNT || sv.mount_level >= cur->index - 1;

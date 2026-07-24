@@ -149,6 +149,16 @@ bool catalog_load(Catalog *cat, const char *datadir) {
         fclose(fp);
     }
 
+    // resolve each segment's constellation index (lines gate on knowledge)
+    for (int i = 0; i < cat->nsegs; i++) {
+        cat->segs[i].con_idx = -1;
+        for (int c = 0; c < cat->ncons; c++)
+            if (!strcmp(cat->segs[i].con, cat->cons[c].con)) {
+                cat->segs[i].con_idx = c;
+                break;
+            }
+    }
+
     return cat->nstars > 8000 && cat->nsegs > 500 && cat->ndsos >= 110;
 }
 

@@ -13,6 +13,7 @@ typedef struct {
 typedef struct {
     float v1[3], v2[3];
     char con[4];
+    int con_idx;       // into Catalog.cons (-1 if unmatched)
 } ConSeg;
 
 typedef struct {

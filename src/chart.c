@@ -299,6 +299,10 @@ void chart_draw(const ChartView *v, const Catalog *cat, const Config *cfg,
     if (v->show_conlines) {
         Color lc = { 60, 90, 130, 180 };
         for (int i = 0; i < cat->nsegs; i++) {
+            // you haven't drawn this one yet — its figure stays a mystery
+            if (learned && cat->segs[i].con_idx >= 0 &&
+                cat->segs[i].con_idx < 128 && !learned[cat->segs[i].con_idx])
+                continue;
             double h1[3], h2[3];
             eq_to_horiz(&p, cat->segs[i].v1, h1);
             eq_to_horiz(&p, cat->segs[i].v2, h2);

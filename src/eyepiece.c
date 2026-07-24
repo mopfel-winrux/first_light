@@ -757,7 +757,22 @@ long eyepiece_frame(EyepieceState *e, const Catalog *cat, const Config *cfg,
                 }
             }
 
-            if (sol[i].is_moon) {
+            float app_as = sol[i].angsize_arcsec * o.mag; // apparent size at eye
+            static const Color PCOL2[7] = {
+                { 205, 200, 195, 255 }, { 250, 246, 228, 255 }, { 226, 130, 80, 255 },
+                { 236, 222, 192, 255 }, { 235, 224, 190, 255 }, { 170, 220, 220, 255 },
+                { 150, 185, 255, 255 },
+            };
+            if (!sol[i].is_moon && app_as < 100.0f) {
+                // unresolvable: a brilliant tinted point (Venus at 1x, etc.)
+                float rel = t_limit - sol[i].mag;
+                if (rel < 0.3f) rel = 0.3f;
+                float r2 = 0.9f + rel * 0.26f;
+                if (r2 > 6) r2 = 6;
+                Color c2 = PCOL2[i - 1];
+                DrawCircleV(sc, r2 * 2.0f, (Color){ c2.r, c2.g, c2.b, 50 });
+                DrawCircleV(sc, r2, c2);
+            } else if (sol[i].is_moon) {
                 float R = pr < 3 ? 3 : pr;
                 // lunar east appears toward the sky-WEST (IAU convention:
                 // Mare Orientale is on the west limb as seen from Earth)
@@ -765,11 +780,23 @@ long eyepiece_frame(EyepieceState *e, const Catalog *cat, const Config *cfg,
                 double ss_lon = solarsys_moon_subsolar_lon(jd);
                 Vector2 u_moon = ss_lon >= 0 ? e_moon
                                              : (Vector2){ -e_moon.x, -e_moon.y };
-                ep_draw_phase_disk(sc, R, u_moon, sol[i].illum,
-                                   (Color){ 228, 226, 212, 255 },
-                                   (Color){ 30, 31, 36, 255 });
-                ep_draw_moon_surface(sc, R, e_moon, north, ss_lon, sol[i].illum);
-                DrawCircleLines((int)sc.x, (int)sc.y, R, (Color){ 60, 60, 62, 180 });
+                if (R < 9) {
+                    // naked-eye scale: just the bright phase shape, no dark
+                    // side (invisible against the sky) and no surface detail
+                    ep_draw_phase_disk(sc, R, u_moon, sol[i].illum,
+                                       (Color){ 232, 230, 218, 255 },
+                                       (Color){ 232, 230, 218, 0 });
+                    DrawCircleV(sc, R * 1.6f,
+                                (Color){ 232, 230, 218, 36 }); // glare
+                } else {
+                    ep_draw_phase_disk(sc, R, u_moon, sol[i].illum,
+                                       (Color){ 228, 226, 212, 255 },
+                                       (Color){ 30, 31, 36, 255 });
+                    if (R > 22)
+                        ep_draw_moon_surface(sc, R, e_moon, north, ss_lon,
+                                             sol[i].illum);
+                    DrawCircleLines((int)sc.x, (int)sc.y, R, (Color){ 60, 60, 62, 180 });
+                }
 
                 // ---- lunar feature observation tracking ----
                 int nf2;
