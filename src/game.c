@@ -313,6 +313,40 @@ static void draw_finder_map(const Catalog *cat, const Dso *d, int ci, Rectangle 
 static int best_scope(unsigned owned);
 static int lowest_power_ep(unsigned owned);
 
+// Naked-eye limit at which each constellation becomes traceable: the
+// magnitude of its 60th-percentile figure star (you need to see most of the
+// figure, not just its lucida). Computed once from the star catalog.
+static void compute_con_need(const Catalog *cat, float *need) {
+    for (int ci = 0; ci < cat->ncons && ci < 128; ci++) {
+        float mags[96];
+        int n = 0;
+        for (int si = 0; si < cat->nsegs && n < 94; si++) {
+            if (cat->segs[si].con_idx != ci) continue;
+            const float *ends[2] = { cat->segs[si].v1, cat->segs[si].v2 };
+            for (int e = 0; e < 2; e++) {
+                float best = 5.6f; // unmatched endpoints assumed faint
+                float bd = 0.99996f; // ~0.5 deg
+                for (int st = 0; st < cat->nstars; st++) {
+                    if (cat->stars[st].mag > 6.8f) break;
+                    float dot = ends[e][0] * cat->stars[st].v[0]
+                              + ends[e][1] * cat->stars[st].v[1]
+                              + ends[e][2] * cat->stars[st].v[2];
+                    if (dot > bd) { bd = dot; best = cat->stars[st].mag; }
+                }
+                mags[n++] = best;
+            }
+        }
+        if (n == 0) { need[ci] = 4.0f; continue; }
+        // insertion sort (tiny arrays)
+        for (int i = 1; i < n; i++)
+            for (int j2 = i; j2 > 0 && mags[j2] < mags[j2 - 1]; j2--) {
+                float t = mags[j2]; mags[j2] = mags[j2 - 1]; mags[j2 - 1] = t;
+            }
+        float v = mags[(int)(n * 0.6f)];
+        need[ci] = v < 3.0f ? 3.0f : (v > 6.2f ? 6.2f : v);
+    }
+}
+
 // Bring a loaded/created save to life: site, logbook, knowledge, gear, mount.
 static void activate_save(Config *cfg, const Catalog *cat, Save *sv, Journal *jr,
                           bool *con_learned, int *scope_i, int *ep_i,
@@ -390,6 +424,8 @@ int game_run(Config *cfg, Catalog *cat) {
     EyepieceState eps;
     activate_save(cfg, cat, &sv, &journal, con_learned, &scope_i, &ep_i,
                   &gear, &mnt, &eps, obs_path);
+    float con_need[128];
+    compute_con_need(cat, con_need);
 
     ChartView chart;
     chart_init(&chart);
@@ -1069,10 +1105,13 @@ int game_run(Config *cfg, Catalog *cat) {
                 chart_draw(&chart, cat, cfg, jd, &mnt, &optics, con_learned,
                            &journal, atlas);
                 ui_frame_start();
-                // unlearned constellations invite you to trace them
+                // unlearned constellations invite you to trace them — but
+                // only once their stars are actually out
+                float nelm_now = sky_nelm(&sky);
                 if (chart.show_conlines)
                     for (int ci = 0; ci < cat->ncons && ci < 128; ci++) {
                         if (con_learned[ci]) continue;
+                        if (nelm_now < con_need[ci]) continue;
                         Vector2 sc;
                         if (!chart_project(&chart, cfg, jd, cat->cons[ci].v, &sc))
                             continue;
