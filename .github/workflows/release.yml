@@ -1,0 +1,81 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  linux-and-windows:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.16.0
+      - name: Tests
+        run: zig build test-astro
+      - name: Build Linux (ReleaseFast)
+        run: |
+          zig build -Doptimize=ReleaseFast
+          cd zig-out
+          rm -f first-light/*.pdb
+          tar czf ../first-light-${{ github.ref_name }}-linux-x86_64.tar.gz first-light
+          cd ..
+      - name: Build Windows (ReleaseFast)
+        run: |
+          rm -rf zig-out
+          zig build -Dtarget=x86_64-windows-gnu -Doptimize=ReleaseFast
+          cd zig-out
+          rm -f first-light/*.pdb
+          zip -qr ../first-light-${{ github.ref_name }}-windows-x86_64.zip first-light
+          cd ..
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-windows
+          path: |
+            first-light-*-linux-x86_64.tar.gz
+            first-light-*-windows-x86_64.zip
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.16.0
+      - name: Build macOS arm64 (ReleaseFast)
+        run: |
+          zig build -Doptimize=ReleaseFast
+          cd zig-out
+          tar czf ../first-light-${{ github.ref_name }}-macos-arm64.tar.gz first-light
+          cd ..
+      - name: Build macOS x86_64 (ReleaseFast)
+        run: |
+          rm -rf zig-out
+          zig build -Dtarget=x86_64-macos -Doptimize=ReleaseFast
+          cd zig-out
+          tar czf ../first-light-${{ github.ref_name }}-macos-x86_64.tar.gz first-light
+          cd ..
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: first-light-*-macos-*.tar.gz
+
+  publish:
+    needs: [linux-and-windows, macos]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          name: First Light ${{ github.ref_name }}
+          draft: true
+          generate_release_notes: true
+          files: |
+            first-light-*.tar.gz
+            first-light-*.zip
