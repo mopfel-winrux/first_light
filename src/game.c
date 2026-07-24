@@ -540,9 +540,53 @@ int game_run(Config *cfg, Catalog *cat) {
                           (Color){ 6, 8, 14, 170 });
             ui_frame_start();
             int mx = GetScreenWidth() / 2;
-            DrawText(GAME_TITLE, mx - MeasureText(GAME_TITLE, 44) / 2, 130, 44, RAYWHITE);
+            int H2 = GetScreenHeight();
+            // ground silhouette with a little dob pointed at a bright star
+            {
+                int gy = H2 - 64;
+                DrawRectangle(0, gy, GetScreenWidth(), 64, (Color){ 10, 13, 10, 255 });
+                for (int x = 0; x < GetScreenWidth(); x += 4) {
+                    int hh3 = (int)(10 + 7 * sinf(x * 0.012f) + 4 * sinf(x * 0.043f));
+                    DrawRectangle(x, gy - hh3, 4, hh3 + 2, (Color){ 10, 13, 10, 255 });
+                }
+                float sx = mx + 330, sy2 = (float)gy - 6;
+                // dobsonian: rocker box + tube aimed up-left at the star
+                Color sil = { 15, 19, 15, 255 };
+                DrawRectangle((int)sx - 20, (int)sy2 - 22, 40, 22, sil);
+                DrawCircleV((Vector2){ sx, sy2 - 24 }, 11, sil);
+                Vector2 base = { sx + 18, sy2 - 12 };
+                Vector2 aim = { sx - 62, sy2 - 100 };
+                DrawLineEx(base, aim, 13, sil);
+                // moonlit rim on the tube's upper edge
+                DrawLineEx((Vector2){ base.x - 4, base.y - 7 },
+                           (Vector2){ aim.x - 4, aim.y - 7 }, 1.5f,
+                           (Color){ 95, 110, 135, 110 });
+                // the star it's pointed at, on the tube's axis
+                Vector2 st = { aim.x + (aim.x - base.x) * 0.9f,
+                               aim.y + (aim.y - base.y) * 0.9f };
+                float tw2 = 0.85f + 0.15f * sinf((float)GetTime() * 2.1f);
+                DrawLineEx((Vector2){ st.x - 15 * tw2, st.y }, (Vector2){ st.x + 15 * tw2, st.y },
+                           1.5f, (Color){ 255, 252, 240, 210 });
+                DrawLineEx((Vector2){ st.x, st.y - 15 * tw2 }, (Vector2){ st.x, st.y + 15 * tw2 },
+                           1.5f, (Color){ 255, 252, 240, 210 });
+                DrawCircleV(st, 3.2f, (Color){ 255, 253, 245, 255 });
+                DrawCircleV(st, 7.5f, (Color){ 255, 250, 230, 60 });
+            }
+            // title with a soft glow
+            {
+                int tx4 = mx - MeasureText(GAME_TITLE, 44) / 2, ty4 = 128;
+                for (int dx2 = -2; dx2 <= 2; dx2++)
+                    for (int dy2 = -2; dy2 <= 2; dy2++)
+                        if (dx2 || dy2)
+                            DrawText(GAME_TITLE, tx4 + dx2, ty4 + dy2, 44,
+                                     (Color){ 120, 150, 210, 14 });
+                DrawText(GAME_TITLE, tx4, ty4, 44, RAYWHITE);
+                int rw2 = MeasureText(GAME_TITLE, 44);
+                DrawLineEx((Vector2){ (float)tx4, 182 }, (Vector2){ (float)(tx4 + rw2), 182 },
+                           1, (Color){ 120, 140, 180, 160 });
+            }
             const char *tag = "learn the night sky, one eyepiece at a time";
-            DrawText(tag, mx - MeasureText(tag, 14) / 2, 184, 14,
+            DrawText(tag, mx - MeasureText(tag, 14) / 2, 192, 14,
                      (Color){ 160, 170, 190, 255 });
             float bw = 380, bx2 = mx - bw / 2, by3 = 250;
             static Save peeks[3];
