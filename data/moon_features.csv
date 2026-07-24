@@ -1,0 +1,51 @@
+name,type,lat,lon,size_km,min_ap_mm
+Mare Crisium,MARE,17.0,59.1,555,0
+Mare Tranquillitatis,MARE,8.5,31.4,873,0
+Mare Serenitatis,MARE,28.0,17.5,707,0
+Mare Fecunditatis,MARE,-7.8,51.3,909,0
+Mare Nectaris,MARE,-15.2,35.5,333,0
+Mare Imbrium,MARE,32.8,-15.6,1123,0
+Oceanus Procellarum,MARE,18.4,-57.4,2568,0
+Mare Humorum,MARE,-24.4,-38.6,389,0
+Mare Nubium,MARE,-21.3,-16.6,715,0
+Mare Frigoris,MARE,56.0,-1.4,1596,0
+Mare Vaporum,MARE,13.3,3.6,245,0
+Sinus Iridum,MARE,44.1,-31.5,236,50
+Tycho,CRATER,-43.3,-11.2,85,50
+Copernicus,CRATER,9.6,-20.1,93,50
+Kepler,CRATER,8.1,-38.0,32,60
+Aristarchus,CRATER,23.7,-47.4,40,60
+Plato,CRATER,51.6,-9.4,101,50
+Clavius,CRATER,-58.4,-14.4,225,50
+Ptolemaeus,CRATER,-9.2,-1.8,153,50
+Alphonsus,CRATER,-13.4,-2.8,119,60
+Arzachel,CRATER,-18.2,-1.9,97,60
+Gassendi,CRATER,-17.5,-39.9,110,60
+Grimaldi,CRATER,-5.2,-68.6,174,50
+Langrenus,CRATER,-8.9,60.9,132,50
+Petavius,CRATER,-25.3,60.4,177,50
+Theophilus,CRATER,-11.4,26.4,100,60
+Posidonius,CRATER,31.8,29.9,95,60
+Archimedes,CRATER,29.7,-4.0,83,60
+Eratosthenes,CRATER,14.5,-11.3,59,80
+Aristoteles,CRATER,50.2,17.4,87,60
+Atlas,CRATER,46.7,44.4,87,60
+Hercules,CRATER,46.7,39.1,69,80
+Fracastorius,CRATER,-21.5,33.2,121,60
+Piccolomini,CRATER,-29.7,32.2,88,80
+Schickard,CRATER,-44.3,-55.3,212,50
+Maginus,CRATER,-50.5,-6.3,194,60
+Cassini,CRATER,40.2,4.6,57,80
+Manilius,CRATER,14.5,9.1,38,100
+Menelaus,CRATER,16.3,16.0,27,100
+Proclus,CRATER,16.1,46.8,28,100
+Bullialdus,CRATER,-20.7,-22.2,61,80
+Montes Apenninus,MTN,18.9,-3.7,600,50
+Montes Alpes,MTN,46.4,-0.5,280,60
+Montes Caucasus,MTN,38.4,10.0,445,60
+Vallis Alpes,RILLE,49.0,3.2,166,100
+Rima Hyginus,RILLE,7.4,7.8,220,120
+Vallis Schroteri,RILLE,26.2,-50.8,168,120
+Rupes Recta,RILLE,-22.1,-7.8,110,80
+Tycho rays,RAY,-43.3,-11.2,1500,0
+Copernicus rays,RAY,9.6,-20.1,800,50

@@ -1,0 +1,35 @@
+#ifndef SAVE_H
+#define SAVE_H
+
+#include <stdbool.h>
+
+// The one save file (save.txt, key=value). RP earned lives in
+// observations.csv (the journal is the ledger); the save records what's been
+// spent and owned, plus where the calendar stands and what's been learned.
+typedef struct {
+    long today;             // floor(JD) of the current calendar day
+    long rp_spent;
+    unsigned owned_scopes;  // bitmask into OPTICS_SCOPES
+    unsigned owned_eps;     // bitmask into OPTICS_EYEPIECES
+    unsigned owned_filters; // bitmask into FilterId (bit 0 = none, always set)
+    unsigned owned_acc;     // bit 0 = polar scope
+    int mount_level;        // 0 alt-az, 1 +EQ, 2 +motor, 3 +GoTo
+    unsigned world_seed;    // drives weather
+    char learned[512];      // comma list of learned constellation codes
+    char targets[256];      // comma list of planned target ids
+    char site[28];          // observer site name
+    double lat, lon;        // observer location (site defaults if 0/0)
+    int bortle;             // home sky (0 = use settings.cfg)
+} Save;
+
+void save_defaults(Save *s, double now_jd);
+bool save_load(Save *s, const char *path);
+void save_write(const Save *s, const char *path);
+
+bool save_is_learned(const Save *s, const char *con);
+void save_learn(Save *s, const char *con);
+
+bool save_has_target(const Save *s, const char *id);
+void save_toggle_target(Save *s, const char *id);
+
+#endif

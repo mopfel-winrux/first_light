@@ -1,0 +1,90 @@
+con,name,ra,dec
+And,Andromeda,0.7500,43.0000
+Ant,Antlia,156.0000,-36.0000
+Aps,Apus,240.0000,-74.0000
+Aqr,Aquarius,337.5000,-5.0000
+Aql,Aquila,291.0000,8.0000
+Ara,Ara,258.0000,-56.0000
+Ari,Aries,42.0000,22.0000
+Aur,Auriga,82.5000,37.0000
+Boo,Boötes,223.5000,35.0000
+Cae,Caelum,73.5000,-42.0000
+Cam,Camelopardalis,84.0000,72.0000
+Cnc,Cancer,128.2500,27.0000
+CVn,Canes Venatici,192.0000,43.0000
+CMa,Canis Major,97.5000,-26.0000
+CMi,Canis Minor,109.5000,5.0000
+Cap,Capricornus,315.0000,-22.0000
+Car,Carina,144.0000,-66.0000
+Cas,Cassiopeia,354.0000,55.5000
+Cen,Centaurus,199.5000,-40.0000
+Cep,Cepheus,337.5000,71.0000
+Cet,Cetus,28.5000,-5.0000
+Cha,Chamaeleon,189.0000,-81.0000
+Cir,Circinus,217.5000,-67.0000
+Col,Columba,85.5000,-39.0000
+Com,Coma Berenices,193.5000,24.0000
+CrA,Corona Austrina,282.0000,-40.0000
+CrB,Corona Borealis,238.5000,32.0000
+Crv,Corvus,186.0000,-19.5000
+Crt,Crater,174.7500,-15.0000
+Cru,Crux,193.5000,-62.0000
+Cyg,Cygnus,307.5000,50.0000
+Del,Delphinus,309.0000,6.0000
+Dor,Dorado,76.5000,-64.0000
+Dra,Draco,268.5000,64.0000
+Equ,Equuleus,320.2500,11.5000
+Eri,Eridanus,52.5000,-18.0000
+For,Fornax,40.5000,-28.0000
+Gem,Gemini,107.2500,23.5000
+Gru,Grus,342.0000,-41.5000
+Her,Hercules,253.5000,35.0000
+Hor,Horologium,51.0000,-52.0000
+Hya,Hydra,150.0000,-22.0000
+Hyi,Hydrus,34.5000,-72.0000
+Ind,Indus,318.0000,-55.5000
+Lac,Lacerta,342.0000,47.0000
+Leo,Leo,159.0000,15.0000
+LMi,Leo Minor,157.5000,30.0000
+Lep,Lepus,88.5000,-25.0000
+Lib,Libra,231.0000,-26.0000
+Lup,Lupus,228.7500,-35.0000
+Lyn,Lynx,121.5000,49.0000
+Lyr,Lyra,279.0000,30.0000
+Men,Mensa,82.5000,-80.0000
+Mic,Microscopium,316.5000,-37.0000
+Mon,Monoceros,114.7500,-6.0000
+Mus,Musca,195.0000,-73.0000
+Nor,Norma,243.0000,-52.0000
+Oct,Octans,300.0000,-80.0000
+Oph,Ophiuchus,258.0000,3.0000
+Ori,Orion,84.0000,13.0000
+Pav,Pavo,297.0000,-62.0000
+Peg,Pegasus,334.5000,16.0000
+Per,Perseus,66.0000,45.0000
+Phe,Phoenix,16.5000,-43.0000
+Pic,Pictor,82.5000,-50.0000
+Psc,Pisces,19.5000,15.0000
+PsA,Piscis Austrinus,333.0000,-29.0000
+Pup,Puppis,111.0000,-46.0000
+Pyx,Pyxis,132.0000,-24.0000
+Ret,Reticulum,55.5000,-61.0000
+Sge,Sagitta,291.0000,18.0000
+Sgr,Sagittarius,292.5000,-34.0000
+Sco,Scorpius,249.0000,-38.0000
+Scl,Sculptor,1.5000,-33.0000
+Sct,Scutum,282.0000,-12.5000
+Ser,Serpens Caput,232.5000,5.0000
+Ser,Serpens Cauda,280.5000,3.0000
+Sex,Sextans,157.5000,-7.0000
+Tau,Taurus,54.0000,15.0000
+Tel,Telescopium,277.5000,-54.0000
+Tri,Triangulum,27.0000,34.0000
+TrA,Triangulum Australe,240.0000,-67.5000
+Tuc,Tucana,348.0000,-64.0000
+UMa,Ursa Major,165.0000,48.0000
+UMi,Ursa Minor,226.5000,68.0000
+Vel,Vela,143.2500,-46.0000
+Vir,Virgo,199.5000,-4.0000
+Vol,Volans,111.0000,-73.0000
+Vul,Vulpecula,295.5000,21.0000

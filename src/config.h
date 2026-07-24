@@ -1,0 +1,30 @@
+#ifndef CONFIG_H
+#define CONFIG_H
+
+#include <stdbool.h>
+
+// Everything we expect to balance-test lives here, not in code (SPEC 9a).
+typedef struct {
+    double latitude;            // deg, +N
+    double longitude;           // deg, +E
+    int home_bortle;            // 1..9, live-adjustable
+    int darksite_bortle;        // club dark-site sky quality
+    double time_scale_chart;    // sim seconds per real second in chart view
+    double time_scale_eyepiece; // ... in eyepiece view (1 = real time)
+    int window_w, window_h;
+    // 0 = start at the real current time; otherwise ISO date parsed to JD
+    double start_jd;
+    double seeing_arcsec;       // tonight's seeing (weather system takes over in M3)
+    double reddot_error_deg;    // pointing scatter of the red-dot finder
+    bool realistic_orientation; // Newtonian 180-rotation / diagonal mirror
+    double log_dwell_seconds;   // sim-seconds on target before logging allowed
+    double dso_vis_offset;      // DSO detection threshold fudge (lower = harder)
+    double averted_gain_mag;    // peak averted-vision gain (smooth curve)
+} Config;
+
+void config_defaults(Config *c);
+bool config_load(Config *c, const char *path); // returns false if file missing
+// Rewrite path with current values, preserving unknown lines/comments.
+void config_save(const Config *c, const char *path);
+
+#endif

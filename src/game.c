@@ -1,0 +1,1684 @@
+// The game proper: calendar hub -> night session -> dawn -> calendar.
+// Time only moves forward. The sandbox build (sandbox.c) keeps the free tools.
+#include "raylib.h"
+#include "astro.h"
+#include "config.h"
+#include "catalog.h"
+#include "chart.h"
+#include "optics.h"
+#include "skymodel.h"
+#include "mount.h"
+#include "journal.h"
+#include "eyepiece.h"
+#include "weather.h"
+#include "save.h"
+#include "ui.h"
+#include "solarsys.h"
+#include "events.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <math.h>
+#include <string.h>
+#include <time.h>
+
+#define GAME_TITLE "FIRST LIGHT"
+
+typedef enum { SCR_MENU, SCR_NEWGAME, SCR_SETTINGS, SCR_CALENDAR, SCR_ALIGN,
+               SCR_SESSION, SCR_SHOP, SCR_JOURNAL, SCR_TRACE } Screen;
+
+typedef enum { IT_SCOPE, IT_EP, IT_FILTER, IT_MOUNT, IT_ACC } ItemKind;
+typedef struct {
+    ItemKind kind;
+    int index;      // into optics tables, FilterId, or mount level
+    long price;
+    const char *note;
+} ShopItem;
+
+static const ShopItem SHOP[] = {
+    { IT_SCOPE, 0, 600,   "your first telescope (25+10mm eyepieces included)" },
+    { IT_SCOPE, 10, 150,  "grab-and-go: huge fields, both eyes" },
+    { IT_SCOPE, 11, 400,  "big binos: comet & Milky Way sweeper" },
+    { IT_SCOPE, 1, 900,   "sharper glass, wider fields" },
+    { IT_SCOPE, 2, 1600,  "first real aperture jump" },
+    { IT_SCOPE, 3, 2800,  "the classic light bucket" },
+    { IT_SCOPE, 4, 5200,  "serious aperture" },
+    { IT_SCOPE, 5, 4200,  "planets and doubles specialist" },
+    { IT_SCOPE, 6, 9000,  "faint-fuzzy endgame glass" },
+    { IT_EP, 0, 250,      "lowest power, widest field" },
+    { IT_EP, 3, 350,      "high power for steady nights" },
+    { IT_EP, 4, 900,      "82-deg immersion, low power" },
+    { IT_EP, 5, 900,      "82-deg immersion, mid power" },
+    { IT_EP, 6, 900,      "82-deg immersion, high power" },
+    { IT_FILTER, FILT_MOON, 150, "tames lunar glare" },
+    { IT_FILTER, FILT_UHC, 700,  "nebulae pop, sky darkens" },
+    { IT_FILTER, FILT_OIII, 900, "planetaries and supernova remnants" },
+    { IT_MOUNT, 1, 1500,  "EQ mount: drift becomes one-axis" },
+    { IT_MOUNT, 2, 1200,  "motor drive: the sky stands still (needs EQ)" },
+    { IT_MOUNT, 3, 4500,  "GoTo system: slew to any catalog object (needs motor)" },
+    { IT_ACC, 0, 600,     "polar scope: see exactly where the pole is" },
+    { IT_ACC, 1, 2500,    "club membership: the big scopes + dark-site nights" },
+    { IT_ACC, 2, 300,     "pocket atlas: bright Messiers appear on your chart" },
+    { IT_ACC, 3, 800,     "full atlas: every Messier on the chart" },
+};
+#define NSHOP ((int)(sizeof SHOP / sizeof *SHOP))
+
+static const char *MOUNT_NAMES[] = { "alt-az (manual)", "EQ (manual)", "EQ + motor drive", "EQ + GoTo" };
+
+static bool item_owned(const Save *sv, const ShopItem *it) {
+    switch (it->kind) {
+        case IT_SCOPE:  return (sv->owned_scopes >> it->index) & 1u;
+        case IT_EP:     return (sv->owned_eps >> it->index) & 1u;
+        case IT_FILTER: return (sv->owned_filters >> it->index) & 1u;
+        case IT_MOUNT:  return sv->mount_level >= it->index;
+        case IT_ACC:    return (sv->owned_acc >> it->index) & 1u;
+    }
+    return false;
+}
+
+static const char *item_name(const ShopItem *it) {
+    switch (it->kind) {
+        case IT_SCOPE:  return OPTICS_SCOPES[it->index].name;
+        case IT_EP:     return OPTICS_EYEPIECES[it->index].name;
+        case IT_FILTER: return OPTICS_FILTER_NAMES[it->index];
+        case IT_MOUNT:  return MOUNT_NAMES[it->index];
+        case IT_ACC:
+            return it->index == 0 ? "polar scope"
+                 : it->index == 1 ? "club membership"
+                 : it->index == 2 ? "pocket atlas" : "full atlas";
+    }
+    return "?";
+}
+
+static int next_owned(unsigned mask, int cur, int n, int dir) {
+    for (int k = 1; k <= n; k++) {
+        int i = ((cur + dir * k) % n + n) % n;
+        if ((mask >> i) & 1u) return i;
+    }
+    return cur;
+}
+
+// Find the JD (within [t0,t1]) where the sun crosses `alt_deg` going down/up.
+static double sun_cross(double t0, double t1, double alt_deg, const Config *cfg) {
+    double prev = t0, prev_alt = 1e9;
+    for (double t = t0; t <= t1; t += 4.0 / 1440.0) {
+        double ra, dec, alt, az;
+        astro_sun_radec(t, &ra, &dec);
+        astro_altaz_from_j2000(t, cfg->longitude, cfg->latitude, ra, dec, &alt, &az);
+        if (prev_alt < 1e8 && ((prev_alt > alt_deg) != (alt > alt_deg)))
+            return (prev + t) * 0.5;
+        prev = t; prev_alt = alt;
+    }
+    return t1;
+}
+
+static void fmt_time(double jd, const Config *cfg, char *buf, int cap) {
+    int y, mo, d, h, mi, s;
+    double off = astro_local_offset_hours(jd, cfg->longitude, NULL);
+    astro_jd_to_civil(jd + off / 24.0, &y, &mo, &d, &h, &mi, &s);
+    snprintf(buf, cap, "%02d:%02d", h, mi);
+}
+
+static void moon_glyph(int x, int y, int r, double frac, bool waxing) {
+    DrawCircle(x, y, (float)r, (Color){ 50, 52, 60, 255 });
+    unsigned char lum = (unsigned char)(90 + frac * 165);
+    DrawCircle(x, y, (float)r * (0.35f + (float)frac * 0.65f),
+               (Color){ lum, lum, (unsigned char)(lum * 0.92f), 255 });
+    DrawText(waxing ? ")" : "(", x + r + 2, y - 5, 10, (Color){ 120, 120, 130, 255 });
+}
+
+// Build the trace mini-game's node/segment lists for constellation ci.
+static void trace_build(const Catalog *cat, int ci,
+                        float *tx, float *ty, float *tz, int *nn,
+                        int *sa, int *sb, bool *sd, int *ns) {
+    *nn = 0; *ns = 0;
+    for (int si = 0; si < cat->nsegs && *ns < 64; si++) {
+        if (strcmp(cat->segs[si].con, cat->cons[ci].con)) continue;
+        int idx[2] = { -1, -1 };
+        const float *ends[2] = { cat->segs[si].v1, cat->segs[si].v2 };
+        for (int e = 0; e < 2; e++) {
+            for (int k = 0; k < *nn; k++) {
+                float dx = tx[k] - ends[e][0], dy = ty[k] - ends[e][1];
+                if (dx * dx + dy * dy < 1e-8f && fabsf(tz[k] - ends[e][2]) < 1e-4f) {
+                    idx[e] = k;
+                    break;
+                }
+            }
+            if (idx[e] < 0 && *nn < 48) {
+                tx[*nn] = ends[e][0];
+                ty[*nn] = ends[e][1];
+                tz[*nn] = ends[e][2];
+                idx[e] = (*nn)++;
+            }
+        }
+        if (idx[0] >= 0 && idx[1] >= 0) {
+            sa[*ns] = idx[0];
+            sb[*ns] = idx[1];
+            sd[*ns] = false;
+            (*ns)++;
+        }
+    }
+}
+
+// Constellation containing (well, nearest to) an object — measured to the
+// constellation FIGURES, not label centers, so border objects resolve right
+// (M1 belongs to Taurus's horn, not Orion's label).
+static int nearest_con(const Catalog *cat, const Dso *d) {
+    float bd = 1e9f;
+    char best_code[4] = "";
+    for (int i = 0; i < cat->nsegs; i++) {
+        const float *a = cat->segs[i].v1, *b = cat->segs[i].v2;
+        float ab[3] = { b[0] - a[0], b[1] - a[1], b[2] - a[2] };
+        float ap[3] = { d->v[0] - a[0], d->v[1] - a[1], d->v[2] - a[2] };
+        float denom = ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2];
+        float t = denom > 1e-12f
+                      ? (ap[0] * ab[0] + ap[1] * ab[1] + ap[2] * ab[2]) / denom
+                      : 0;
+        if (t < 0) t = 0;
+        if (t > 1) t = 1;
+        float cx2 = a[0] + t * ab[0] - d->v[0];
+        float cy2 = a[1] + t * ab[1] - d->v[1];
+        float cz2 = a[2] + t * ab[2] - d->v[2];
+        float dist = cx2 * cx2 + cy2 * cy2 + cz2 * cz2;
+        if (dist < bd) {
+            bd = dist;
+            memcpy(best_code, cat->segs[i].con, 4);
+        }
+    }
+    for (int i = 0; i < cat->ncons; i++)
+        if (!strcmp(cat->cons[i].con, best_code)) return i;
+    return -1;
+}
+
+static const char *dso_type_name(const char *t) {
+    if (!strcmp(t, "GAL")) return "galaxy";
+    if (!strcmp(t, "GC"))  return "globular cluster";
+    if (!strcmp(t, "OC"))  return "open cluster";
+    if (!strcmp(t, "PN"))  return "planetary nebula";
+    if (!strcmp(t, "EN"))  return "emission nebula";
+    if (!strcmp(t, "RN"))  return "reflection nebula";
+    if (!strcmp(t, "SNR")) return "supernova remnant";
+    if (!strcmp(t, "DN"))  return "dark nebula";
+    return "deep-sky object";
+}
+
+static unsigned ghash(unsigned a, unsigned b) {
+    unsigned h = a * 2654435761u ^ (b + 0x9e3779b9u);
+    h ^= h >> 16; h *= 0x7feb352du; h ^= h >> 15; h *= 0x846ca68bu; h ^= h >> 16;
+    return h;
+}
+
+static void altaz_vec_j2000(double jd, const Config *cfg, double az, double alt,
+                            float out[3]) {
+    double n[3], e[3], z[3];
+    astro_sky_frame(jd, cfg->longitude, cfg->latitude, n, e, z);
+    double azr = az * 0.0174533, altr = alt * 0.0174533;
+    double h0 = cos(altr) * cos(azr), h1 = cos(altr) * sin(azr), h2 = sin(altr);
+    for (int i = 0; i < 3; i++)
+        out[i] = (float)(h0 * n[i] + h1 * e[i] + h2 * z[i]);
+}
+
+// Journal finder map: the object plotted against its constellation figure.
+static void draw_finder_map(const Catalog *cat, const Dso *d, int ci, Rectangle box) {
+    DrawRectangleRec(box, (Color){ 8, 10, 15, 255 });
+    DrawRectangleLinesEx(box, 1, (Color){ 60, 66, 80, 255 });
+    if (ci < 0) return;
+    const char *code = cat->cons[ci].con;
+    // center: constellation figure centroid pulled toward the object
+    double C[3] = { d->v[0], d->v[1], d->v[2] };
+    int ns = 0;
+    for (int i = 0; i < cat->nsegs; i++) {
+        if (strcmp(cat->segs[i].con, code)) continue;
+        C[0] += cat->segs[i].v1[0] + cat->segs[i].v2[0];
+        C[1] += cat->segs[i].v1[1] + cat->segs[i].v2[1];
+        C[2] += cat->segs[i].v1[2] + cat->segs[i].v2[2];
+        ns += 2;
+    }
+    double cl = sqrt(C[0] * C[0] + C[1] * C[1] + C[2] * C[2]);
+    if (cl < 1e-9) return;
+    C[0] /= cl; C[1] /= cl; C[2] /= cl;
+    // north-up basis
+    double era[3] = { -C[1], C[0], 0 };
+    double el = sqrt(era[0] * era[0] + era[1] * era[1]);
+    if (el < 1e-6) { era[0] = 1; era[1] = 0; el = 1; }
+    era[0] /= el; era[1] /= el; era[2] = 0;
+    double edec[3] = { C[1] * era[2] - C[2] * era[1],
+                       C[2] * era[0] - C[0] * era[2],
+                       C[0] * era[1] - C[1] * era[0] };
+    // fit figure + object
+    double maxX = 0.03;
+    for (int i = -1; i < cat->nsegs; i++) {
+        const float *pv;
+        if (i < 0) pv = d->v;
+        else if (!strcmp(cat->segs[i].con, code)) pv = cat->segs[i].v1;
+        else continue;
+        double cosc = pv[0] * C[0] + pv[1] * C[1] + pv[2] * C[2];
+        double t = sqrt(fmax(0, 1 - cosc * cosc)) / fmax(0.2, 1 + cosc);
+        if (t > maxX) maxX = t;
+    }
+    double cx = box.x + box.width / 2, cy = box.y + box.height / 2;
+    double sc_ = (box.width < box.height ? box.width : box.height) / 2.0 / maxX * 0.82;
+    #define FM_PROJ(pv, out) do { \
+        double cosc = (pv)[0] * C[0] + (pv)[1] * C[1] + (pv)[2] * C[2]; \
+        double kk = 1.0 / (1 + cosc); \
+        double X = kk * ((pv)[0] * era[0] + (pv)[1] * era[1] + (pv)[2] * era[2]); \
+        double Y = kk * ((pv)[0] * edec[0] + (pv)[1] * edec[1] + (pv)[2] * edec[2]); \
+        (out).x = (float)(cx - X * sc_); \
+        (out).y = (float)(cy - Y * sc_); \
+    } while (0)
+    // background stars
+    for (int i = 0; i < cat->nstars; i++) {
+        const Star *st = &cat->stars[i];
+        if (st->mag > 6.0f) break;
+        double cosc = st->v[0] * C[0] + st->v[1] * C[1] + st->v[2] * C[2];
+        if (cosc < 0.6) continue;
+        Vector2 sp;
+        FM_PROJ(st->v, sp);
+        if (sp.x < box.x + 3 || sp.y < box.y + 3 ||
+            sp.x > box.x + box.width - 3 || sp.y > box.y + box.height - 3)
+            continue;
+        float r = (6.4f - st->mag) * 0.42f;
+        if (r < 0.6f) r = 0.6f;
+        DrawCircleV(sp, r, (Color){ 205, 210, 222, 235 });
+    }
+    // the figure
+    for (int i = 0; i < cat->nsegs; i++) {
+        if (strcmp(cat->segs[i].con, code)) continue;
+        Vector2 a, b;
+        FM_PROJ(cat->segs[i].v1, a);
+        FM_PROJ(cat->segs[i].v2, b);
+        bool ain = a.x > box.x && a.x < box.x + box.width && a.y > box.y &&
+                   a.y < box.y + box.height;
+        bool bin = b.x > box.x && b.x < box.x + box.width && b.y > box.y &&
+                   b.y < box.y + box.height;
+        if (ain || bin)
+            DrawLineV(a, b, (Color){ 70, 95, 135, 220 });
+    }
+    // the object
+    Vector2 op;
+    FM_PROJ(d->v, op);
+    if (op.x > box.x && op.x < box.x + box.width && op.y > box.y &&
+        op.y < box.y + box.height) {
+        DrawCircleLines((int)op.x, (int)op.y, 6, (Color){ 220, 90, 70, 255 });
+        DrawLine((int)op.x - 10, (int)op.y, (int)op.x - 4, (int)op.y, (Color){ 220, 90, 70, 255 });
+        DrawLine((int)op.x + 4, (int)op.y, (int)op.x + 10, (int)op.y, (Color){ 220, 90, 70, 255 });
+        DrawText(d->id, (int)op.x + 9, (int)op.y - 12, 10, (Color){ 220, 120, 100, 255 });
+    }
+    DrawText(cat->cons[ci].name, (int)box.x + 8, (int)box.y + 6, 10,
+             (Color){ 120, 140, 170, 255 });
+    DrawText("N up", (int)(box.x + box.width) - 34, (int)box.y + 6, 10,
+             (Color){ 90, 100, 120, 200 });
+    #undef FM_PROJ
+}
+
+// Polaris (HYG): the alignment mini-game's guide star.
+#define POLARIS_RA 37.95
+#define POLARIS_OFF 0.74   // degrees from the true pole
+
+static int best_scope(unsigned owned) {
+    int best = 0;
+    float ap = 0;
+    for (int i = 0; i < OPTICS_NSCOPES; i++)
+        if ((owned >> i) & 1u && !OPTICS_SCOPES[i].club && OPTICS_SCOPES[i].aperture_mm > ap) {
+            ap = OPTICS_SCOPES[i].aperture_mm;
+            best = i;
+        }
+    return best;
+}
+
+static int lowest_power_ep(unsigned owned) {
+    int best = 1;
+    float fl = 0;
+    for (int i = 0; i < OPTICS_NEYEPIECES; i++)
+        if ((owned >> i) & 1u && OPTICS_EYEPIECES[i].focal_mm > fl) {
+            fl = OPTICS_EYEPIECES[i].focal_mm;
+            best = i;
+        }
+    return best;
+}
+
+int game_run(Config *cfg, Catalog *cat) {
+    Save sv;
+    double now = cfg->start_jd > 0 ? cfg->start_jd
+                                   : astro_jd_from_unix((double)time(NULL));
+    bool have_save = save_load(&sv, "save.txt");
+    if (!have_save) save_defaults(&sv, now);
+    sv.owned_scopes |= 1u << 12; // you always own your eyes
+    if (sv.lat != 0 || sv.lon != 0) { // the save's observer site wins
+        cfg->latitude = sv.lat;
+        cfg->longitude = sv.lon;
+        if (sv.bortle > 0) cfg->home_bortle = sv.bortle;
+    }
+
+    events_init(sv.world_seed);
+    Journal journal;
+    journal_init(&journal, "observations.csv");
+    journal.dwell_need_s = cfg->log_dwell_seconds;
+
+    Mount mnt;
+    mount_init(&mnt);
+    mount_set_mode(&mnt, sv.mount_level >= 2 ? MOUNT_EQ_TRACK
+                        : sv.mount_level == 1 ? MOUNT_EQ : MOUNT_ALTAZ);
+
+    int scope_i = best_scope(sv.owned_scopes);
+    int ep_i = lowest_power_ep(sv.owned_eps);
+    Loadout gear = { &OPTICS_SCOPES[scope_i], &OPTICS_EYEPIECES[ep_i], FILT_NONE };
+
+    bool con_learned[128] = { false };
+    for (int i = 0; i < cat->ncons && i < 128; i++)
+        con_learned[i] = save_is_learned(&sv, cat->cons[i].con);
+    EyepieceState eps;
+    eyepiece_init(&eps, 1);
+
+    ChartView chart;
+    chart_init(&chart);
+
+    Screen screen = SCR_MENU;
+    // new-game form state
+    char ng_site[28], ng_lat[12], ng_lon[12];
+    int ng_bortle = 4, ng_kit = 0, ng_focus = -1;
+    bool ng_confirm = false;
+    snprintf(ng_site, sizeof ng_site, "Riggsbee Observatory");
+    snprintf(ng_lat, sizeof ng_lat, "34.696");
+    snprintf(ng_lon, sizeof ng_lon, "-80.537");
+    ChartView menu_sky;
+    chart_init(&menu_sky);
+    menu_sky.center_alt = 45;
+    menu_sky.scale = 420;
+    int sel = 0, shop_sel = 0, journal_sel = 0;
+    bool skip_confirm = false;
+    bool in_eyepiece = false;
+    double jd = 0, night_end = 0;
+    Weather wx = { 0 };
+    double chart_speed = cfg->time_scale_chart;
+    int observe_mode = 0;      // 0 home, 1 dark site, 2 club scope night
+    float session_bortle = (float)cfg->home_bortle;
+    unsigned session_scopes = sv.owned_scopes;
+    // meteor shower streaks
+    float met_az[6], met_alt[6];
+    double met_born[6] = { -10, -10, -10, -10, -10, -10 };
+    int met_slot = 0, met_seen = 0;
+    // polar alignment mini-game state
+    double al_x = 0, al_y = 0;
+    // GoTo state
+    bool goto_open = false, goto_synced = false;
+    char gbuf[12] = { 0 };
+    int glen = 0;
+    // transient message
+    char toast[96] = { 0 };
+    float toast_t = 0;
+    // constellation trace mini-game state
+    int trace_con = -1;
+    float tn_x[48], tn_y[48];          // node screen coords
+    float tn_mag[48];
+    int tn_n = 0;
+    int ts_a[64], ts_b[64];            // segment node indices
+    bool ts_done[64];
+    int ts_n = 0;
+    int trace_sel = -1;
+    float trace_flash = 0, trace_done_t = 0;
+
+    const char *shot = getenv("STARGAZER_SHOT");
+    bool autosession = getenv("STARGAZER_AUTOSESSION") != NULL;
+    if (getenv("STARGAZER_JOURNAL")) screen = SCR_JOURNAL;
+    if (getenv("STARGAZER_AUTOSESSION")) screen = SCR_CALENDAR;
+    if (getenv("STARGAZER_MENU_SHOT")) screen = SCR_MENU;
+    const char *env_trace = getenv("STARGAZER_TRACE");
+    if (env_trace) {
+        for (int ci = 0; ci < cat->ncons; ci++)
+            if (!strcmp(cat->cons[ci].con, env_trace)) {
+                trace_con = ci;
+                trace_build(cat, ci, tn_x, tn_y, tn_mag, &tn_n,
+                            ts_a, ts_b, ts_done, &ts_n);
+                jd = now;
+                screen = SCR_TRACE;
+                break;
+            }
+    }
+    int frame = 0;
+
+    while (!WindowShouldClose()) {
+        if (shot && ++frame == 30) {
+            TakeScreenshot(shot);
+            break;
+        }
+        long rp_avail = journal.rp - sv.rp_spent;
+
+        if (screen == SCR_MENU) {
+            // tonight's sky at ~22:30 local, wheeling very slowly
+            double mjd = sv.today + 0.17 + 10.5 / 24.0 + GetTime() / 1200.0;
+            BeginDrawing();
+            chart_draw(&menu_sky, cat, cfg, mjd, NULL, NULL, NULL, NULL, 2);
+            DrawRectangle(0, 0, GetScreenWidth(), GetScreenHeight(),
+                          (Color){ 6, 8, 14, 170 });
+            ui_frame_start();
+            int mx = GetScreenWidth() / 2;
+            DrawText(GAME_TITLE, mx - MeasureText(GAME_TITLE, 44) / 2, 130, 44, RAYWHITE);
+            const char *tag = "learn the night sky, one eyepiece at a time";
+            DrawText(tag, mx - MeasureText(tag, 14) / 2, 184, 14,
+                     (Color){ 160, 170, 190, 255 });
+            float bw = 240, bx2 = mx - bw / 2, by3 = 280;
+            if (have_save) {
+                int yy, mm, dd, hh2, mi2, ss2;
+                astro_jd_to_civil(sv.today + 0.5, &yy, &mm, &dd, &hh2, &mi2, &ss2);
+                if (ui_button((Rectangle){ bx2, by3, bw, 44 },
+                              TextFormat("Continue - %04d-%02d-%02d", yy, mm, dd)))
+                    screen = SCR_CALENDAR;
+                by3 += 56;
+            }
+            if (ui_button((Rectangle){ bx2, by3, bw, 44 }, "New game")) {
+                screen = SCR_NEWGAME;
+                ng_confirm = false;
+            }
+            by3 += 56;
+            if (ui_button((Rectangle){ bx2, by3, bw, 44 }, "Settings"))
+                screen = SCR_SETTINGS;
+            by3 += 56;
+            if (ui_button((Rectangle){ bx2, by3, bw, 44 }, "Quit")) break;
+            DrawText(TextFormat("observer: %s (%.2f, %.2f)  Bortle %d",
+                                sv.site, sv.lat, sv.lon,
+                                sv.bortle > 0 ? sv.bortle : cfg->home_bortle),
+                     12, GetScreenHeight() - 24, 10, (Color){ 130, 140, 160, 200 });
+            EndDrawing();
+
+        } else if (screen == SCR_NEWGAME) {
+            BeginDrawing();
+            ui_frame_start();
+            ClearBackground((Color){ 14, 16, 22, 255 });
+            DrawText("NEW OBSERVER", 24, 20, 20, RAYWHITE);
+            DrawText("Where do you observe from?", 24, 50, 12,
+                     (Color){ 150, 158, 175, 255 });
+
+            struct { const char *name; const char *la, *lo; int b; } presets[] = {
+                { "Riggsbee Observatory", "34.696", "-80.537", 4 },
+                { "Suburban backyard", "40.0", "-75.2", 6 },
+                { "City balcony", "40.75", "-74.0", 8 },
+            };
+            for (int i = 0; i < 3; i++)
+                if (ui_button((Rectangle){ (float)(24 + i * 190), 74, 180, 30 },
+                              presets[i].name)) {
+                    snprintf(ng_site, sizeof ng_site, "%s", presets[i].name);
+                    snprintf(ng_lat, sizeof ng_lat, "%s", presets[i].la);
+                    snprintf(ng_lon, sizeof ng_lon, "%s", presets[i].lo);
+                    ng_bortle = presets[i].b;
+                }
+
+            const char *flab[3] = { "site name", "latitude (+N)", "longitude (+E)" };
+            char *fbuf[3] = { ng_site, ng_lat, ng_lon };
+            int fcap[3] = { 27, 11, 11 };
+            for (int i = 0; i < 3; i++) {
+                int fy = 130 + i * 52;
+                DrawText(flab[i], 24, fy, 10, (Color){ 130, 140, 160, 255 });
+                Rectangle fr = { 24, (float)fy + 14, 300, 26 };
+                bool foc = ng_focus == i;
+                DrawRectangleRec(fr, (Color){ 8, 10, 14, 255 });
+                DrawRectangleLinesEx(fr, 1, foc ? (Color){ 200, 110, 90, 255 }
+                                               : (Color){ 90, 98, 118, 255 });
+                DrawText(TextFormat(foc ? "%s_" : "%s", fbuf[i]),
+                         (int)fr.x + 8, (int)fr.y + 7, 12, RAYWHITE);
+                if (CheckCollisionPointRec(GetMousePosition(), fr) &&
+                    IsMouseButtonReleased(MOUSE_BUTTON_LEFT))
+                    ng_focus = i;
+            }
+            if (ng_focus >= 0) {
+                int ch2;
+                int len = (int)strlen(fbuf[ng_focus]);
+                while ((ch2 = GetCharPressed()) > 0) {
+                    bool ok2 = ng_focus == 0 ? (ch2 >= 32 && ch2 < 127)
+                             : ((ch2 >= '0' && ch2 <= '9') || ch2 == '.' || ch2 == '-');
+                    if (ok2 && len < fcap[ng_focus]) {
+                        fbuf[ng_focus][len++] = (char)ch2;
+                        fbuf[ng_focus][len] = 0;
+                    }
+                }
+                if (IsKeyPressed(KEY_BACKSPACE) && len > 0) fbuf[ng_focus][len - 1] = 0;
+                if (IsKeyPressed(KEY_TAB)) ng_focus = (ng_focus + 1) % 3;
+            }
+
+            DrawText("sky quality (Bortle: 1 pristine .. 9 inner city)", 24, 292, 10,
+                     (Color){ 130, 140, 160, 255 });
+            if (ui_button((Rectangle){ 24, 308, 30, 26 }, "-") && ng_bortle > 1) ng_bortle--;
+            DrawText(TextFormat("%d", ng_bortle), 66, 314, 14, RAYWHITE);
+            if (ui_button((Rectangle){ 88, 308, 30, 26 }, "+") && ng_bortle < 9) ng_bortle++;
+
+            DrawText("how do you start?", 24, 354, 10, (Color){ 130, 140, 160, 255 });
+            if (ui_row((Rectangle){ 24, 368, 340, 20 },
+                       "Beginner: eyes + planisphere (the full journey)", NULL,
+                       ng_kit == 0, RAYWHITE))
+                ng_kit = 0;
+            if (ui_row((Rectangle){ 24, 390, 340, 20 },
+                       "Hobbyist: 60mm kit + binoculars ready to go", NULL,
+                       ng_kit == 1, RAYWHITE))
+                ng_kit = 1;
+
+            double plat = atof(ng_lat), plon = atof(ng_lon);
+            bool valid = plat > -89 && plat < 89 && plon >= -180 && plon <= 180 &&
+                         ng_site[0];
+            if (!valid)
+                DrawText("latitude/longitude out of range", 24, 430, 10,
+                         (Color){ 220, 130, 90, 255 });
+            if (have_save && !ng_confirm) {
+                if (ui_button((Rectangle){ 24, 452, 260, 36 }, "Start (erases current save!)")
+                    && valid)
+                    ng_confirm = true;
+            } else {
+                if (ui_button((Rectangle){ 24, 452, 260, 36 },
+                              ng_confirm ? "Really start over?" : "Start observing")
+                    && valid) {
+                    save_defaults(&sv, now);
+                    snprintf(sv.site, sizeof sv.site, "%s", ng_site);
+                    sv.lat = plat;
+                    sv.lon = plon;
+                    sv.bortle = ng_bortle;
+                    if (ng_kit == 1) {
+                        sv.owned_scopes |= (1u << 0) | (1u << 10);
+                        sv.owned_acc |= 4u; // pocket atlas
+                    }
+                    sv.owned_scopes |= 1u << 12;
+                    cfg->latitude = sv.lat;
+                    cfg->longitude = sv.lon;
+                    cfg->home_bortle = sv.bortle;
+                    FILE *tf = fopen("observations.csv", "w");
+                    if (tf) fclose(tf); // fresh logbook
+                    journal_init(&journal, "observations.csv");
+                    journal.dwell_need_s = cfg->log_dwell_seconds;
+                    for (int i = 0; i < 128; i++) con_learned[i] = false;
+                    scope_i = best_scope(sv.owned_scopes);
+                    ep_i = lowest_power_ep(sv.owned_eps);
+                    gear.scope = &OPTICS_SCOPES[scope_i];
+                    gear.ep = &OPTICS_EYEPIECES[ep_i];
+                    gear.filter = FILT_NONE;
+                    mount_init(&mnt);
+                    events_init(sv.world_seed);
+                    save_write(&sv, "save.txt");
+                    have_save = true;
+                    sel = 0;
+                    screen = SCR_CALENDAR;
+                }
+            }
+            if (ui_button((Rectangle){ 296, 452, 100, 36 }, "Back")) screen = SCR_MENU;
+            EndDrawing();
+
+        } else if (screen == SCR_SETTINGS) {
+            BeginDrawing();
+            ui_frame_start();
+            ClearBackground((Color){ 14, 16, 22, 255 });
+            DrawText("SETTINGS", 24, 20, 20, RAYWHITE);
+            DrawText("saved to settings.cfg - these apply to every observer", 24, 48,
+                     10, (Color){ 130, 140, 160, 255 });
+            int sy2 = 84;
+            bool ch3 = false;
+            #define SROW(label, valfmt, dec, inc) do { \
+                DrawText(label, 24, sy2 + 6, 12, (Color){ 200, 206, 220, 255 }); \
+                if (ui_button((Rectangle){ 330, (float)sy2, 28, 24 }, "-")) { dec; ch3 = true; } \
+                DrawText(valfmt, 368, sy2 + 5, 12, RAYWHITE); \
+                if (ui_button((Rectangle){ 470, (float)sy2, 28, 24 }, "+")) { inc; ch3 = true; } \
+                sy2 += 34; } while (0)
+            SROW("chart time speed", TextFormat("%.0fx", cfg->time_scale_chart),
+                 { if (cfg->time_scale_chart > 15) cfg->time_scale_chart /= 2; },
+                 { if (cfg->time_scale_chart < 240) cfg->time_scale_chart *= 2; });
+            SROW("observation dwell (sim s)", TextFormat("%.0f", cfg->log_dwell_seconds),
+                 { if (cfg->log_dwell_seconds > 5) cfg->log_dwell_seconds -= 5; },
+                 { if (cfg->log_dwell_seconds < 60) cfg->log_dwell_seconds += 5; });
+            SROW("faint-object difficulty", TextFormat("%+.1f", cfg->dso_vis_offset),
+                 { cfg->dso_vis_offset -= 0.1; }, { cfg->dso_vis_offset += 0.1; });
+            SROW("averted vision strength", TextFormat("%.1f mag", cfg->averted_gain_mag),
+                 { if (cfg->averted_gain_mag > 0) cfg->averted_gain_mag -= 0.1; },
+                 { if (cfg->averted_gain_mag < 1.2) cfg->averted_gain_mag += 0.1; });
+            SROW("red-dot finder error", TextFormat("%.2f deg", cfg->reddot_error_deg),
+                 { if (cfg->reddot_error_deg > 0.25) cfg->reddot_error_deg -= 0.25; },
+                 { if (cfg->reddot_error_deg < 3) cfg->reddot_error_deg += 0.25; });
+            SROW("realistic eyepiece flip", cfg->realistic_orientation ? "on" : "off",
+                 { cfg->realistic_orientation = false; },
+                 { cfg->realistic_orientation = true; });
+            SROW("dark-site Bortle", TextFormat("%d", cfg->darksite_bortle),
+                 { if (cfg->darksite_bortle > 1) cfg->darksite_bortle--; },
+                 { if (cfg->darksite_bortle < 5) cfg->darksite_bortle++; });
+            #undef SROW
+            if (ch3) {
+                config_save(cfg, "settings.cfg");
+                journal.dwell_need_s = cfg->log_dwell_seconds;
+            }
+            if (ui_button((Rectangle){ 24, (float)sy2 + 12, 120, 34 }, "Back"))
+                screen = SCR_MENU;
+            EndDrawing();
+
+        } else if (screen == SCR_CALENDAR) {
+            // ---------- input (keyboard mirrors of the buttons) ----------
+            bool do_observe = IsKeyPressed(KEY_ENTER) || autosession;
+            autosession = false;
+            bool do_shop = IsKeyPressed(KEY_S);
+            bool do_quit = false;
+            if (IsKeyPressed(KEY_RIGHT)) { sel = (sel + 1) % 28; skip_confirm = false; }
+            if (IsKeyPressed(KEY_LEFT))  { sel = (sel + 27) % 28; skip_confirm = false; }
+            if (IsKeyPressed(KEY_DOWN))  { sel = (sel + 7) % 28; skip_confirm = false; }
+            if (IsKeyPressed(KEY_UP))    { sel = (sel + 21) % 28; skip_confirm = false; }
+            if (IsKeyPressed(KEY_ESCAPE)) {
+                if (skip_confirm) skip_confirm = false;
+                else do_quit = true;
+            }
+
+            // ---------- draw ----------
+            BeginDrawing();
+            ui_frame_start();
+            ClearBackground((Color){ 14, 16, 22, 255 });
+            int y0, mo0, d0, hh, mi, ss;
+            astro_jd_to_civil(sv.today + 0.17, &y0, &mo0, &d0, &hh, &mi, &ss);
+            DrawText(TextFormat("STARGAZER - Gayle H. Riggsbee Observatory      %04d-%02d-%02d      RP %ld",
+                                y0, mo0, d0, rp_avail), 24, 20, 20, RAYWHITE);
+            DrawText("click a night to plan it", 24, 46, 12, (Color){ 140, 150, 170, 255 });
+
+            int cw = (GetScreenWidth() - 48 - 300) / 7;
+            int ch = 92;
+            for (int i = 0; i < 28; i++) {
+                long day = sv.today + i;
+                int cx = 24 + (i % 7) * cw, cy = 76 + (i / 7) * ch;
+                bool is_sel = i == sel;
+                Rectangle cell = { (float)cx, (float)cy, (float)(cw - 6), (float)(ch - 6) };
+                if (CheckCollisionPointRec(GetMousePosition(), cell)) {
+                    DrawRectangleRec(cell, (Color){ 26, 30, 40, 255 });
+                    if (IsMouseButtonReleased(MOUSE_BUTTON_LEFT)) {
+                        sel = i;
+                        skip_confirm = false;
+                    }
+                }
+                DrawRectangleLines(cx, cy, cw - 6, ch - 6,
+                                   is_sel ? (Color){ 220, 90, 70, 255 }
+                                          : (Color){ 60, 66, 80, 255 });
+                int yy, mm, dd;
+                astro_jd_to_civil(day + 0.17, &yy, &mm, &dd, &hh, &mi, &ss);
+                DrawText(TextFormat("%d/%d", mm, dd), cx + 8, cy + 6, 12,
+                         i == 0 ? RAYWHITE : (Color){ 150, 158, 175, 255 });
+                double frac;
+                bool wax;
+                astro_moon_phase(day + 0.35, &frac, &wax);
+                moon_glyph(cx + cw - 26, cy + 16, 8, frac, wax);
+                if (i <= 2) {
+                    float conf;
+                    Weather f = weather_forecast(day, sv.today, sv.world_seed, &conf);
+                    DrawText(TextFormat("cloud %d%%%s", (int)(f.cloud * 100),
+                                        i == 2 ? "?" : ""),
+                             cx + 8, cy + 34, 10, (Color){ 160, 170, 150, 255 });
+                    DrawText(TextFormat("seeing %.1f\"", f.seeing_arcsec),
+                             cx + 8, cy + 48, 10, (Color){ 140, 150, 140, 255 });
+                } else {
+                    DrawText("wx: --", cx + 8, cy + 34, 10, (Color){ 80, 86, 100, 255 });
+                }
+                if (i == 0)
+                    DrawText("TONIGHT", cx + 8, cy + ch - 24, 10, (Color){ 220, 90, 70, 255 });
+            }
+
+            // right panel: selected night detail
+            int px = GetScreenWidth() - 290;
+            DrawRectangleLines(px, 76, 266, 4 * ch - 6, (Color){ 60, 66, 80, 255 });
+            long day = sv.today + sel;
+            int yy, mm, dd;
+            astro_jd_to_civil(day + 0.17, &yy, &mm, &dd, &hh, &mi, &ss);
+            DrawText(TextFormat("Night of %04d-%02d-%02d", yy, mm, dd), px + 12, 88, 14, RAYWHITE);
+            double noon = day + 0.17;
+            double sunset = sun_cross(noon, noon + 0.5, -0.5, cfg);
+            double dark = sun_cross(noon, noon + 0.6, -18.0, cfg);
+            char t1[8], t2[8];
+            fmt_time(sunset, cfg, t1, sizeof t1);
+            fmt_time(dark, cfg, t2, sizeof t2);
+            DrawText(TextFormat("sunset %s   dark %s", t1, t2), px + 12, 112, 12,
+                     (Color){ 170, 178, 195, 255 });
+            double frac; bool wax;
+            astro_moon_phase(day + 0.35, &frac, &wax);
+            DrawText(TextFormat("moon %d%% %s", (int)(frac * 100),
+                                wax ? "waxing" : "waning"), px + 12, 132, 12,
+                     (Color){ 170, 178, 195, 255 });
+            if (sel <= 2) {
+                float conf;
+                Weather f = weather_forecast(day, sv.today, sv.world_seed, &conf);
+                DrawText(TextFormat("forecast (conf %d%%):", (int)(conf * 100)),
+                         px + 12, 158, 12, (Color){ 150, 160, 145, 255 });
+                DrawText(TextFormat("cloud %d%%  seeing %.1f\"", (int)(f.cloud * 100),
+                                    f.seeing_arcsec), px + 12, 174, 12,
+                         (Color){ 150, 160, 145, 255 });
+                DrawText(TextFormat("transparency %d%%", (int)(f.transparency * 100)),
+                         px + 12, 190, 12, (Color){ 150, 160, 145, 255 });
+            } else {
+                DrawText("no forecast yet", px + 12, 158, 12, (Color){ 100, 106, 120, 255 });
+            }
+            DrawText(TextFormat("gear: %s", gear.scope->name), px + 12, 220, 10,
+                     (Color){ 140, 148, 165, 255 });
+            DrawText(TextFormat("mount: %s", MOUNT_NAMES[sv.mount_level > 2 ? 2 : sv.mount_level]),
+                     px + 12, 234, 10, (Color){ 140, 148, 165, 255 });
+
+            // panel buttons
+            if (ui_button((Rectangle){ (float)(px + 12), 262, 242, 34 },
+                          sel == 0 ? "Observe tonight"
+                                   : TextFormat("Skip ahead & observe (+%d)", sel))) {
+                do_observe = true;
+                observe_mode = 0;
+            }
+            if (sv.owned_acc & 2u) { // club member: alternate venues
+                if (ui_button((Rectangle){ (float)(px + 12), 380, 116, 30 },
+                              "Dark-site trip")) {
+                    do_observe = true;
+                    observe_mode = 1;
+                }
+                if (ui_button((Rectangle){ (float)(px + 138), 380, 116, 30 },
+                              "Club scope night")) {
+                    do_observe = true;
+                    observe_mode = 2;
+                }
+            }
+            if (ui_button((Rectangle){ (float)(px + 12), 304, 116, 30 }, "Shop"))
+                do_shop = true;
+            bool do_journal = ui_button((Rectangle){ (float)(px + 138), 304, 116, 30 }, "Journal");
+            if (ui_button((Rectangle){ (float)(px + 12), 342, 242, 30 }, "Save & menu"))
+                do_quit = true;
+
+            if (skip_confirm) {
+                DrawText(TextFormat("Skip %d night%s? They can't be revisited.",
+                                    sel, sel == 1 ? "" : "s"),
+                         24, GetScreenHeight() - 36, 14, (Color){ 230, 150, 90, 255 });
+                if (ui_button((Rectangle){ 380, (float)(GetScreenHeight() - 42), 110, 28 },
+                              "Yes, skip"))
+                    do_observe = true;
+                if (ui_button((Rectangle){ 500, (float)(GetScreenHeight() - 42), 90, 28 },
+                              "Cancel"))
+                    skip_confirm = false;
+            }
+            EndDrawing();
+
+            // ---------- act ----------
+            if (do_journal) { screen = SCR_JOURNAL; continue; }
+            if (do_shop) { screen = SCR_SHOP; shop_sel = 0; continue; }
+            if (do_quit) { save_write(&sv, "save.txt"); screen = SCR_MENU; continue; }
+            if (do_observe) {
+                if (sel > 0 && !skip_confirm) {
+                    skip_confirm = true;
+                } else {
+                    sv.today += sel;          // skipped nights are gone
+                    sel = 0;
+                    skip_confirm = false;
+                    long night = sv.today;
+                    wx = weather_for_night(night, sv.world_seed);
+                    events_weather_insurance(night, &wx);
+                    session_bortle = (float)cfg->home_bortle;
+                    session_scopes = sv.owned_scopes;
+                    met_seen = 0;
+                    if (observe_mode == 1) {
+                        session_bortle = (float)cfg->darksite_bortle;
+                        snprintf(toast, sizeof toast,
+                                 "Dark-site trip: Bortle %d skies tonight",
+                                 cfg->darksite_bortle);
+                        toast_t = 4;
+                    } else if (observe_mode == 2) {
+                        if ((ghash((unsigned)night, sv.world_seed ^ 0xC1u) & 0xFF) < 178) {
+                            session_scopes |= (1u << 7) | (1u << 8) | (1u << 9);
+                            snprintf(toast, sizeof toast,
+                                     "The club domes are yours tonight! "
+                                     "Find them in the scope switcher.");
+                        } else {
+                            snprintf(toast, sizeof toast,
+                                     "Club scopes reserved tonight - your gear it is");
+                        }
+                        toast_t = 7;
+                    }
+                    double noon = night + 0.17; // ~local noon in JD terms
+                    double sunset = sun_cross(noon, noon + 0.5, -0.5, cfg);
+                    night_end = sun_cross(night + 0.6, night + 1.1, -5.0, cfg);
+                    jd = sunset - 15.0 / 1440.0;
+                    chart_speed = cfg->time_scale_chart;
+                    in_eyepiece = false;
+                    goto_open = false;
+                    goto_synced = false;
+                    if (sv.mount_level >= 1) {
+                        // sloppy starting alignment; the mini-game tightens it
+                        unsigned hs = (unsigned)night * 2654435761u ^ sv.world_seed;
+                        hs ^= hs >> 16; hs *= 0x7feb352du; hs ^= hs >> 15;
+                        al_x = 0.5 + (hs >> 8 & 0xFF) / 255.0 * 1.2;
+                        hs *= 0x846ca68bu; hs ^= hs >> 16;
+                        al_y = ((hs >> 8 & 0xFF) / 255.0 - 0.5) * 2.0;
+                        mnt.polar_error_deg = sqrt(al_x * al_x + al_y * al_y);
+                        screen = SCR_ALIGN;
+                    } else {
+                        screen = SCR_SESSION;
+                    }
+                }
+            }
+
+        } else if (screen == SCR_ALIGN) {
+            // Polar alignment mini-game: put Polaris where it belongs.
+            double lst = astro_lst_deg(jd, cfg->longitude);
+            double ang = (lst - POLARIS_RA) * 3.14159265 / 180.0;
+            double px_ = POLARIS_OFF * cos(ang), py_ = POLARIS_OFF * sin(ang);
+            bool have_ps = (sv.owned_acc & 1u) != 0;
+
+            BeginDrawing();
+            ui_frame_start();
+            ClearBackground((Color){ 10, 12, 16, 255 });
+            int cx = (GetScreenWidth() - 240) / 2, cy = GetScreenHeight() / 2 + 10;
+            float R = 270, sc_ = R / 2.2f; // view spans +/-2.2 deg
+            DrawText("POLAR ALIGNMENT", 24, 20, 20, RAYWHITE);
+            DrawText("Adjust the mount's alt/az bolts until Polaris sits in the right spot.",
+                     24, 46, 12, (Color){ 150, 158, 175, 255 });
+            DrawText(have_ps ? "The ring is offset from the crosshair ON PURPOSE: Polaris circles"
+                             : "Without a polar scope you can only guess by centering Polaris (~0.7 deg off).",
+                     24, 62, 12, (Color){ 150, 158, 175, 255 });
+            if (have_ps)
+                DrawText("the true pole 0.74 deg away. Dot in ring = crosshair on the pole.",
+                         24, 78, 12, (Color){ 150, 158, 175, 255 });
+            DrawCircle(cx, cy, R, (Color){ 6, 8, 12, 255 });
+            DrawCircleLines(cx, cy, R, (Color){ 60, 66, 80, 255 });
+            DrawLine(cx - 14, cy, cx + 14, cy, (Color){ 120, 60, 60, 200 });
+            DrawLine(cx, cy - 14, cx, cy + 14, (Color){ 120, 60, 60, 200 });
+            if (have_ps) {
+                // engraved reticle: the circle Polaris rides when aligned.
+                // The target ring sits ON this circle — deliberately NOT at
+                // the crosshair, because the pole is not Polaris.
+                DrawCircleLines(cx, cy, (float)(POLARIS_OFF * sc_),
+                                (Color){ 90, 50, 45, 160 });
+                // faint marker: where the true pole currently points
+                float gpx = (float)(-al_x * sc_), gpy = (float)(-al_y * sc_);
+                if (gpx * gpx + gpy * gpy < R * R * 0.9f) {
+                    DrawLine(cx + (int)gpx - 5, cy - (int)gpy,
+                             cx + (int)gpx + 5, cy - (int)gpy, (Color){ 80, 110, 80, 140 });
+                    DrawLine(cx + (int)gpx, cy - (int)gpy - 5,
+                             cx + (int)gpx, cy - (int)gpy + 5, (Color){ 80, 110, 80, 140 });
+                    DrawText("true pole", cx + (int)gpx + 8, cy - (int)gpy + 6, 10,
+                             (Color){ 80, 110, 80, 160 });
+                }
+            }
+            // a few dim background stars for feel
+            for (int k = 0; k < 24; k++) {
+                unsigned hs = (unsigned)k * 2654435761u + 7u;
+                hs ^= hs >> 15; hs *= 0x846ca68bu;
+                float sx = ((hs >> 8 & 0xFFF) / 4095.0f - 0.5f) * 2 * R;
+                float sy = ((hs >> 20 & 0xFFF) / 4095.0f - 0.5f) * 2 * R;
+                if (sx * sx + sy * sy < R * R * 0.92f)
+                    DrawCircle(cx + (int)sx, cy + (int)sy, 1.0f, (Color){ 90, 95, 105, 160 });
+            }
+            // Polaris: pole sits at (-al) from center; Polaris rides its circle
+            float pol_x = (float)((-al_x + px_) * sc_);
+            float pol_y = (float)((-al_y + py_) * sc_);
+            if (pol_x * pol_x + pol_y * pol_y < R * R)
+                DrawCircle(cx + (int)pol_x, cy - (int)pol_y, 4.0f, RAYWHITE);
+            if (have_ps) { // target ring where Polaris should sit
+                float tx = (float)(px_ * sc_), ty2 = (float)(py_ * sc_);
+                DrawCircleLines(cx + (int)tx, cy - (int)ty2, 9, (Color){ 220, 90, 70, 220 });
+            }
+            // bolts (hold)
+            double rate = 0.25 * GetFrameTime();
+            float bx2 = (float)(GetScreenWidth() - 220), by2 = 120;
+            DrawText("azimuth bolt", (int)bx2, (int)by2 - 18, 10, (Color){ 130, 140, 160, 255 });
+            if (ui_button_held((Rectangle){ bx2, by2, 60, 34 }, "left")) al_x -= rate;
+            if (ui_button_held((Rectangle){ bx2 + 66, by2, 60, 34 }, "right")) al_x += rate;
+            DrawText("altitude bolt", (int)bx2, (int)by2 + 48, 10, (Color){ 130, 140, 160, 255 });
+            if (ui_button_held((Rectangle){ bx2, by2 + 62, 60, 34 }, "up")) al_y += rate;
+            if (ui_button_held((Rectangle){ bx2 + 66, by2 + 62, 60, 34 }, "down")) al_y -= rate;
+
+            double err = sqrt(al_x * al_x + al_y * al_y);
+            const char *qual = err < 0.15 ? "excellent" : err < 0.4 ? "good"
+                              : err < 0.9 ? "fair" : "poor";
+            if (have_ps)
+                DrawText(TextFormat("axis error: %.2f deg (%s)", err, qual),
+                         (int)bx2, (int)by2 + 120, 12, RAYWHITE);
+            else
+                DrawText(TextFormat("feels %s", qual), (int)bx2, (int)by2 + 120, 12, RAYWHITE);
+            DrawText(TextFormat("tracking drift ~%.1f'/min", err * 3.0),
+                     (int)bx2, (int)by2 + 138, 10, (Color){ 150, 158, 175, 255 });
+
+            bool accept = ui_button((Rectangle){ bx2, (float)GetScreenHeight() - 100, 126, 34 }, "Accept");
+            bool skipal = ui_button((Rectangle){ bx2, (float)GetScreenHeight() - 58, 126, 30 }, "Skip (sloppy)");
+            EndDrawing();
+            if (accept || skipal || IsKeyPressed(KEY_ENTER)) {
+                mnt.polar_error_deg = err;
+                mount_set_mode(&mnt, sv.mount_level >= 2 ? MOUNT_EQ_TRACK : MOUNT_EQ);
+                screen = SCR_SESSION;
+            }
+
+        } else if (screen == SCR_SESSION) {
+            mount_update(&mnt, jd, cfg->longitude, cfg->latitude);
+
+            if (IsKeyPressed(KEY_TAB)) in_eyepiece = !in_eyepiece;
+            if (IsKeyPressed(KEY_ESCAPE) && in_eyepiece) in_eyepiece = false;
+            if (IsKeyPressed(KEY_E)) {
+                ep_i = next_owned(sv.owned_eps, ep_i, OPTICS_NEYEPIECES,
+                                  IsKeyDown(KEY_LEFT_SHIFT) ? -1 : 1);
+                gear.ep = &OPTICS_EYEPIECES[ep_i];
+                eyepiece_on_swap(&eps, (unsigned)(ep_i * 7919 + scope_i));
+            }
+            if (IsKeyPressed(KEY_T)) {
+                scope_i = next_owned(session_scopes, scope_i, OPTICS_NSCOPES, 1);
+                gear.scope = &OPTICS_SCOPES[scope_i];
+                eyepiece_on_swap(&eps, (unsigned)(ep_i * 7919 + scope_i));
+            }
+            if (IsKeyPressed(KEY_F)) {
+                gear.filter = (FilterId)next_owned(sv.owned_filters, gear.filter,
+                                                   FILT_COUNT, 1);
+            }
+            if (IsKeyPressed(KEY_M) && sv.mount_level > 0) {
+                MountMode next = mnt.mode == MOUNT_ALTAZ ? MOUNT_EQ
+                               : (mnt.mode == MOUNT_EQ && sv.mount_level >= 2)
+                                     ? MOUNT_EQ_TRACK : MOUNT_ALTAZ;
+                mount_set_mode(&mnt, next);
+            }
+
+            double speed;
+            bool paused = false;
+            if (in_eyepiece) {
+                speed = cfg->time_scale_eyepiece;
+            } else {
+                if (IsKeyPressed(KEY_ONE)) chart_speed = 1.0;
+                if (IsKeyPressed(KEY_TWO)) chart_speed = cfg->time_scale_chart;
+                if (IsKeyPressed(KEY_THREE)) chart_speed = 600.0;
+                speed = chart_speed;
+            }
+            double sim_dt = paused ? 0 : GetFrameTime() * speed;
+            jd += sim_dt / 86400.0;
+
+            double sun_ra, sun_dec, sun_alt, sun_az;
+            astro_sun_radec(jd, &sun_ra, &sun_dec);
+            astro_altaz_from_j2000(jd, cfg->longitude, cfg->latitude,
+                                   sun_ra, sun_dec, &sun_alt, &sun_az);
+            const SolarBody *sol0 = solarsys_get(jd);
+            double moon_alt, moon_az;
+            astro_altaz_from_j2000(jd, cfg->longitude, cfg->latitude,
+                                   sol0[0].ra, sol0[0].dec, &moon_alt, &moon_az);
+            SkyState sky = {
+                .sun_alt_deg = sun_alt,
+                .bortle = session_bortle,
+                .seeing_arcsec = wx.seeing_arcsec,
+                .transparency = wx.transparency * (1.0f - wx.cloud * 0.6f),
+                .dso_vis_offset = (float)cfg->dso_vis_offset,
+                .moon_alt_deg = (float)moon_alt,
+                .moon_illum = sol0[0].illum,
+            };
+            Optics optics = optics_derive(&gear, cfg->realistic_orientation);
+
+            bool over = jd >= night_end;
+
+            BeginDrawing();
+            if (in_eyepiece) {
+                EyepieceActions act;
+                eyepiece_frame(&eps, cat, cfg, &sky, &mnt, &gear, &journal, jd,
+                               sim_dt, sv.owned_eps, sv.owned_filters,
+                               sv.rp_spent, sv.mount_level >= 3, &act);
+                if (act.select_ep >= 0) {
+                    ep_i = act.select_ep;
+                    gear.ep = &OPTICS_EYEPIECES[ep_i];
+                    eyepiece_on_swap(&eps, (unsigned)(ep_i * 7919 + scope_i));
+                }
+                if (act.select_filter >= 0) gear.filter = (FilterId)act.select_filter;
+                if (act.cycle_scope) {
+                    scope_i = next_owned(session_scopes, scope_i, OPTICS_NSCOPES,
+                                         act.cycle_scope);
+                    gear.scope = &OPTICS_SCOPES[scope_i];
+                    eyepiece_on_swap(&eps, (unsigned)(ep_i * 7919 + scope_i));
+                }
+                if (act.to_chart) in_eyepiece = false;
+                if (act.sync_clicked) {
+                    goto_synced = true;
+                    snprintf(toast, sizeof toast, "GoTo synced - pointing tightened");
+                    toast_t = 3;
+                }
+                (void)act.logged; // constellations are learned by tracing them
+            } else {
+                chart_handle_input(&chart, &mnt, cfg, jd);
+                int atlas = (sv.owned_acc & 8u) ? 2 : (sv.owned_acc & 4u) ? 1 : 0;
+                chart_draw(&chart, cat, cfg, jd, &mnt, &optics, con_learned,
+                           &journal, atlas);
+                ui_frame_start();
+                // unlearned constellations invite you to trace them
+                if (chart.show_conlines)
+                    for (int ci = 0; ci < cat->ncons && ci < 128; ci++) {
+                        if (con_learned[ci]) continue;
+                        Vector2 sc;
+                        if (!chart_project(&chart, cfg, jd, cat->cons[ci].v, &sc))
+                            continue;
+                        if (sc.y > GetScreenHeight() - 70) continue;
+                        Rectangle qr = { sc.x - 9, sc.y - 9, 18, 18 };
+                        bool hov = CheckCollisionPointRec(GetMousePosition(), qr);
+                        DrawCircleV(sc, 8, hov ? (Color){ 80, 66, 40, 255 }
+                                               : (Color){ 40, 40, 30, 200 });
+                        DrawText("?", (int)sc.x - 3, (int)sc.y - 5, 10,
+                                 (Color){ 235, 200, 120, hov ? 255 : 180 });
+                        if (hov)
+                            DrawText("trace this constellation", (int)sc.x + 12,
+                                     (int)sc.y - 5, 10, (Color){ 235, 200, 120, 220 });
+                        if (hov && IsMouseButtonReleased(MOUSE_BUTTON_LEFT)) {
+                            trace_con = ci;
+                            trace_sel = -1;
+                            trace_flash = 0;
+                            trace_done_t = 0;
+                            trace_build(cat, ci, tn_x, tn_y, tn_mag, &tn_n,
+                                        ts_a, ts_b, ts_done, &ts_n);
+                            screen = SCR_TRACE;
+                        }
+                    }
+                // bottom button bar
+                float bx = 10, by = (float)GetScreenHeight() - 44;
+                if (ui_button((Rectangle){ bx, by, 96, 34 }, "Eyepiece")) in_eyepiece = true;
+                bx += 104;
+                double spds[3] = { 1.0, cfg->time_scale_chart, 600.0 };
+                const char *slbl[3] = { "1x", "30x", "600x" };
+                for (int i = 0; i < 3; i++) {
+                    bool on = fabs(chart_speed - spds[i]) < 0.5;
+                    if (ui_button((Rectangle){ bx, by, 52, 34 },
+                                  on ? TextFormat("[%s]", slbl[i]) : slbl[i]))
+                        chart_speed = spds[i];
+                    bx += 58;
+                }
+                bx += 10;
+                if (ui_button((Rectangle){ bx, by, 170, 34 }, gear.scope->name)) {
+                    scope_i = next_owned(session_scopes, scope_i, OPTICS_NSCOPES, 1);
+                    gear.scope = &OPTICS_SCOPES[scope_i];
+                    eyepiece_on_swap(&eps, (unsigned)(ep_i * 7919 + scope_i));
+                }
+                bx += 178;
+                if (ui_button((Rectangle){ bx, by, 150, 34 },
+                              TextFormat("Mount: %s", mnt.mode == MOUNT_ALTAZ ? "alt-az"
+                                         : mnt.mode == MOUNT_EQ ? "EQ" : "EQ+track"))
+                    && sv.mount_level > 0) {
+                    MountMode next = mnt.mode == MOUNT_ALTAZ ? MOUNT_EQ
+                                   : (mnt.mode == MOUNT_EQ && sv.mount_level >= 2)
+                                         ? MOUNT_EQ_TRACK : MOUNT_ALTAZ;
+                    mount_set_mode(&mnt, next);
+                }
+                bx += 158;
+                if (sv.mount_level >= 3) {
+                    if (ui_button((Rectangle){ bx, by, 64, 34 }, "GoTo"))
+                        goto_open = !goto_open;
+                    bx += 70;
+                }
+                chart_draw_toggles(&chart, bx, by + 4);
+                if (ui_button((Rectangle){ (float)GetScreenWidth() - 110, by, 100, 34 },
+                              "End night"))
+                    over = true;
+
+                // ---- tonight's plan: your picked targets, live ----
+                if (sv.targets[0]) {
+                    static char plan_hl[16] = "";
+                    char tmp2[256];
+                    snprintf(tmp2, sizeof tmp2, "%s", sv.targets);
+                    int prow = 0;
+                    DrawText("TONIGHT'S PLAN", 12, 44, 10, (Color){ 150, 158, 175, 255 });
+                    for (char *tok = strtok(tmp2, ","); tok && prow < 10;
+                         tok = strtok(NULL, ",")) {
+                        const Dso *td = NULL;
+                        for (int i2 = 0; i2 < cat->ndsos && !td; i2++)
+                            if (!strcmp(cat->dsos[i2].id, tok)) td = &cat->dsos[i2];
+                        for (int i2 = 0; i2 < cat->ndbls && !td; i2++)
+                            if (!strcmp(cat->dbl_dsos[i2].id, tok)) td = &cat->dbl_dsos[i2];
+                        if (!td) continue;
+                        double talt, taz;
+                        astro_altaz_from_j2000(jd, cfg->longitude, cfg->latitude,
+                                               td->ra, td->dec, &talt, &taz);
+                        Rectangle rr = { 10, (float)(58 + prow * 18), 148, 17 };
+                        Color rc = talt > 20 ? (Color){ 190, 210, 190, 255 }
+                                 : talt > 0 ? (Color){ 200, 190, 150, 255 }
+                                            : (Color){ 120, 116, 120, 255 };
+                        if (ui_row(rr, td->id,
+                                   talt > 0 ? TextFormat("%.0f deg", talt) : "set",
+                                   !strcmp(plan_hl, td->id), rc)) {
+                            snprintf(plan_hl, sizeof plan_hl, "%s", td->id);
+                            if (talt > 0) { // center the chart on it
+                                chart.center_az = taz;
+                                chart.center_alt = talt;
+                            }
+                        }
+                        // pulsing locator ring on the chart
+                        if (!strcmp(plan_hl, td->id)) {
+                            Vector2 ts2;
+                            if (chart_project(&chart, cfg, jd, td->v, &ts2)) {
+                                float pulse = 10 + 4 * sinf((float)GetTime() * 4);
+                                DrawCircleLines((int)ts2.x, (int)ts2.y, pulse,
+                                                (Color){ 235, 210, 140, 230 });
+                            }
+                        }
+                        prow++;
+                    }
+                }
+
+                // ---- sky events (naked-eye, chart view only) ----
+                const Shower *shw = events_active_shower(jd);
+                if (shw && sun_alt < -9) {
+                    // ZHR is per sim-hour; scale by time compression
+                    double prob = shw->zhr / 3600.0 * speed * GetFrameTime();
+                    unsigned rh = ghash((unsigned)(jd * 86400.0), 3u);
+                    if ((rh & 0xFFFF) / 65535.0 < prob) {
+                        met_az[met_slot] = (rh >> 16 & 0xFF) / 255.0f * 360.0f;
+                        met_alt[met_slot] = 25.0f + (rh >> 24) / 255.0f * 50.0f;
+                        met_born[met_slot] = GetTime();
+                        met_slot = (met_slot + 1) % 6;
+                        met_seen++;
+                        if (met_seen == 8) {
+                            long got = journal_award(&journal, "observations.csv",
+                                                     jd, shw->name, 60, "naked eye");
+                            snprintf(toast, sizeof toast,
+                                     got ? "%s meteor shower observed! +60 RP"
+                                         : "%s putting on a show", shw->name);
+                            toast_t = 4;
+                        }
+                    }
+                    float rvec[3];
+                    astro_radec_to_vec(shw->ra, shw->dec, rvec);
+                    Vector2 rsc;
+                    bool rok = chart_project(&chart, cfg, jd, rvec, &rsc);
+                    for (int mi2 = 0; mi2 < 6; mi2++) {
+                        double age = GetTime() - met_born[mi2];
+                        if (age > 0.45) continue;
+                        float mv[3];
+                        altaz_vec_j2000(jd, cfg, met_az[mi2], met_alt[mi2], mv);
+                        Vector2 ms;
+                        if (!chart_project(&chart, cfg, jd, mv, &ms)) continue;
+                        Vector2 dir = { 0.7f, 0.7f };
+                        if (rok) {
+                            float ddx = ms.x - rsc.x, ddy = ms.y - rsc.y;
+                            float dl = sqrtf(ddx * ddx + ddy * ddy);
+                            if (dl > 1) { dir.x = ddx / dl; dir.y = ddy / dl; }
+                        }
+                        float fade = (float)(1.0 - age / 0.45);
+                        DrawLineEx(ms,
+                                   (Vector2){ ms.x + dir.x * 46, ms.y + dir.y * 46 },
+                                   2.0f, (Color){ 255, 255, 245,
+                                                  (unsigned char)(200 * fade) });
+                    }
+                }
+                double iss_t0, iss_dur;
+                float iss_az0, iss_sweep, iss_peak;
+                if (events_iss_pass(sv.today, &iss_t0, &iss_dur, &iss_az0,
+                                    &iss_sweep, &iss_peak) &&
+                    jd >= iss_t0 && jd <= iss_t0 + iss_dur) {
+                    double u = (jd - iss_t0) / iss_dur;
+                    float iv[3];
+                    altaz_vec_j2000(jd, cfg, iss_az0 + iss_sweep * u,
+                                    iss_peak * sin(3.14159 * u), iv);
+                    Vector2 is2;
+                    if (chart_project(&chart, cfg, jd, iv, &is2)) {
+                        DrawCircleV(is2, 3.5f, (Color){ 255, 250, 230, 255 });
+                        DrawText("ISS", (int)is2.x + 7, (int)is2.y - 4, 10,
+                                 (Color){ 230, 220, 180, 220 });
+                        long got = journal_award(&journal, "observations.csv", jd,
+                                                 "ISS", 40, "naked eye");
+                        if (got) {
+                            snprintf(toast, sizeof toast,
+                                     "ISS pass logged! +40 RP");
+                            toast_t = 4;
+                        }
+                    }
+                }
+                const Dso *cm = events_comet(jd);
+                if (cm) {
+                    Vector2 cs;
+                    if (chart_project(&chart, cfg, jd, cm->v, &cs)) {
+                        double sra2, sdec2;
+                        astro_sun_radec(jd, &sra2, &sdec2);
+                        float sv3[3];
+                        astro_radec_to_vec(sra2, sdec2, sv3);
+                        Vector2 ss2;
+                        Vector2 tdir = { 0.7f, -0.7f };
+                        if (chart_project(&chart, cfg, jd, sv3, &ss2)) {
+                            float tdx = cs.x - ss2.x, tdy = cs.y - ss2.y;
+                            float tl = sqrtf(tdx * tdx + tdy * tdy);
+                            if (tl > 1) { tdir.x = tdx / tl; tdir.y = tdy / tl; }
+                        }
+                        DrawLineEx(cs, (Vector2){ cs.x + tdir.x * 26,
+                                                  cs.y + tdir.y * 26 },
+                                   3.0f, (Color){ 160, 220, 210, 90 });
+                        DrawCircleV(cs, 4, (Color){ 190, 235, 225, 230 });
+                        if (chart.show_labels)
+                            DrawText(cm->id, (int)cs.x + 8, (int)cs.y + 4, 10,
+                                     (Color){ 170, 220, 210, 230 });
+                    }
+                }
+                DrawText("right-click chart: aim red-dot finder  |  drag/wheel: pan/zoom",
+                         12, (int)by - 16, 10, (Color){ 140, 148, 165, 200 });
+                DrawText(TextFormat("RP %ld   cloud %d%%", rp_avail, (int)(wx.cloud * 100)),
+                         GetScreenWidth() - 200, 40, 14, (Color){ 235, 210, 140, 255 });
+                if (session_scopes != sv.owned_scopes)
+                    DrawText("CLUB DOMES OPEN - big scopes in the switcher",
+                             GetScreenWidth() - 320, 60, 12, (Color){ 140, 200, 150, 255 });
+                else if (session_bortle <= (float)cfg->darksite_bortle + 0.1f &&
+                         session_bortle < (float)cfg->home_bortle)
+                    DrawText(TextFormat("DARK SITE - Bortle %.0f skies", session_bortle),
+                             GetScreenWidth() - 320, 60, 12, (Color){ 140, 200, 150, 255 });
+            }
+            if (goto_open && !in_eyepiece) {
+                int gx = GetScreenWidth() / 2 - 180, gy = GetScreenHeight() / 2 - 70;
+                DrawRectangle(gx, gy, 360, 130, (Color){ 20, 24, 32, 245 });
+                DrawRectangleLines(gx, gy, 360, 130, (Color){ 90, 98, 118, 255 });
+                DrawText("GoTo target (e.g. M13):", gx + 16, gy + 12, 12, RAYWHITE);
+                int ch2;
+                while ((ch2 = GetCharPressed()) > 0)
+                    if (glen < 10 && ch2 > 32 && ch2 < 127)
+                        gbuf[glen++] = (char)(ch2 >= 'a' && ch2 <= 'z' ? ch2 - 32 : ch2);
+                if (IsKeyPressed(KEY_BACKSPACE) && glen > 0) glen--;
+                gbuf[glen] = 0;
+                DrawRectangle(gx + 16, gy + 34, 200, 26, (Color){ 8, 10, 14, 255 });
+                DrawText(TextFormat("%s_", gbuf), gx + 22, gy + 40, 14, RAYWHITE);
+                DrawText(goto_synced ? "pointing: synced (tight)"
+                                     : "pointing: unsynced (~0.7 deg error)",
+                         gx + 16, gy + 66, 10, (Color){ 150, 158, 175, 255 });
+                bool go = ui_button((Rectangle){ (float)gx + 16, (float)gy + 88, 120, 30 }, "Slew")
+                          || IsKeyPressed(KEY_ENTER);
+                if (ui_button((Rectangle){ (float)gx + 146, (float)gy + 88, 100, 30 }, "Cancel"))
+                    goto_open = false;
+                if (go && glen > 0) {
+                    const Dso *target = NULL;
+                    for (int i = 0; i < cat->ndsos; i++)
+                        if (!strcmp(cat->dsos[i].id, gbuf)) { target = &cat->dsos[i]; break; }
+                    if (!target) {
+                        snprintf(toast, sizeof toast, "%s: not in the catalog", gbuf);
+                        toast_t = 3;
+                    } else {
+                        double alt, az;
+                        astro_altaz_from_j2000(jd, cfg->longitude, cfg->latitude,
+                                               target->ra, target->dec, &alt, &az);
+                        if (alt < 5) {
+                            snprintf(toast, sizeof toast, "%s is below the horizon", gbuf);
+                            toast_t = 3;
+                        } else {
+                            double perr = goto_synced ? 0.08 : 0.7;
+                            unsigned hs = (unsigned)(jd * 86400.0);
+                            hs ^= hs >> 16; hs *= 0x7feb352du;
+                            double pa = (hs >> 8 & 0xFFFF) / 65535.0 * 6.28318;
+                            alt += perr * cos(pa);
+                            az += perr * sin(pa);
+                            double ha, dec;
+                            astro_altaz_to_hadec(alt, az, cfg->latitude, &ha, &dec);
+                            mount_goto(&mnt, astro_lst_deg(jd, cfg->longitude) - ha, dec);
+                            snprintf(toast, sizeof toast, "Slewing to %s...", gbuf);
+                            toast_t = 3;
+                            goto_open = false;
+                        }
+                    }
+                }
+            }
+            if (toast_t > 0) {
+                toast_t -= GetFrameTime();
+                DrawText(toast, (GetScreenWidth() - MeasureText(toast, 16)) / 2, 70,
+                         16, (Color){ 235, 210, 140, 255 });
+            }
+            if (wx.cloud > 0.15f)
+                DrawRectangle(0, 0, GetScreenWidth(), GetScreenHeight(),
+                              (Color){ 120, 124, 132, (unsigned char)(wx.cloud * wx.cloud * 150) });
+            EndDrawing();
+
+            if (over) {
+                sv.today += 1;
+                save_write(&sv, "save.txt");
+                screen = SCR_CALENDAR;
+                sel = 0;
+            }
+
+        } else if (screen == SCR_TRACE) {
+            // Trace the constellation: click connected stars to ink the figure.
+            const ConName *cn = &cat->cons[trace_con];
+            // stereographic projection centered on the figure's centroid, north-up
+            double C[3] = { cn->v[0], cn->v[1], cn->v[2] };
+            if (tn_n > 0) {
+                C[0] = C[1] = C[2] = 0;
+                for (int k = 0; k < tn_n; k++) {
+                    C[0] += tn_x[k]; C[1] += tn_y[k]; C[2] += tn_mag[k];
+                }
+                double cl = sqrt(C[0] * C[0] + C[1] * C[1] + C[2] * C[2]);
+                C[0] /= cl; C[1] /= cl; C[2] /= cl;
+            }
+            double era[3] = { -C[1], C[0], 0 }; // pole x C (east)
+            double el = sqrt(era[0] * era[0] + era[1] * era[1]);
+            if (el < 1e-6) { era[0] = 1; era[1] = 0; el = 1; }
+            era[0] /= el; era[1] /= el; era[2] = 0;
+            double edec[3] = { C[1] * era[2] - C[2] * era[1],
+                               C[2] * era[0] - C[0] * era[2],
+                               C[0] * era[1] - C[1] * era[0] }; // C x east = north
+            int cx = (GetScreenWidth() - 260) / 2, cy = GetScreenHeight() / 2 + 14;
+            float box = (float)(cy - 90);
+            // fit scale to the figure
+            double maxX = 0.05;
+            for (int k = 0; k < tn_n; k++) {
+                double P[3] = { tn_x[k], tn_y[k], tn_mag[k] };
+                double cosc = P[0] * C[0] + P[1] * C[1] + P[2] * C[2];
+                double t = sqrt(fmax(0, 1 - cosc * cosc)) / fmax(0.2, 1 + cosc);
+                if (t > maxX) maxX = t;
+            }
+            double sc_ = box / maxX * 0.9;
+            Vector2 npos[48];
+            for (int k = 0; k < tn_n; k++) {
+                double P[3] = { tn_x[k], tn_y[k], tn_mag[k] };
+                double cosc = P[0] * C[0] + P[1] * C[1] + P[2] * C[2];
+                double kk = 1.0 / (1 + cosc);
+                double X = kk * (P[0] * era[0] + P[1] * era[1] + P[2] * era[2]);
+                double Y = kk * (P[0] * edec[0] + P[1] * edec[1] + P[2] * edec[2]);
+                npos[k].x = (float)(cx - X * sc_);
+                npos[k].y = (float)(cy - Y * sc_);
+            }
+
+            BeginDrawing();
+            ui_frame_start();
+            ClearBackground((Color){ 8, 10, 15, 255 });
+            DrawText(TextFormat("TRACE: %s", cn->name), 24, 20, 20, RAYWHITE);
+            DrawText("Click from star to star along the dotted figure to draw it.",
+                     24, 46, 12, (Color){ 150, 158, 175, 255 });
+
+            // real background star field (distractors included)
+            for (int i = 0; i < cat->nstars; i++) {
+                const Star *st = &cat->stars[i];
+                if (st->mag > 6.3f) break;
+                double cosc = st->v[0] * C[0] + st->v[1] * C[1] + st->v[2] * C[2];
+                if (cosc < 0.5) continue;
+                double kk = 1.0 / (1 + cosc);
+                double X = kk * (st->v[0] * era[0] + st->v[1] * era[1] + st->v[2] * era[2]);
+                double Y = kk * (st->v[0] * edec[0] + st->v[1] * edec[1] + st->v[2] * edec[2]);
+                Vector2 sp = { (float)(cx - X * sc_), (float)(cy - Y * sc_) };
+                if (sp.x < 20 || sp.y < 70 || sp.x > GetScreenWidth() - 260 ||
+                    sp.y > GetScreenHeight() - 20) continue;
+                float r = (6.8f - st->mag) * 0.45f;
+                if (r < 0.7f) r = 0.7f;
+                DrawCircleV(sp, r, (Color){ 210, 214, 225, 230 });
+            }
+
+            // segments: dotted guides, inked solid when done
+            for (int sgi = 0; sgi < ts_n; sgi++) {
+                Vector2 a = npos[ts_a[sgi]], b = npos[ts_b[sgi]];
+                if (ts_done[sgi]) {
+                    DrawLineEx(a, b, 2.0f, (Color){ 120, 170, 220, 230 });
+                } else {
+                    float dx2 = b.x - a.x, dy2 = b.y - a.y;
+                    float len = sqrtf(dx2 * dx2 + dy2 * dy2);
+                    int nd = (int)(len / 9);
+                    for (int dd = 0; dd < nd; dd += 2) {
+                        float t0 = (float)dd / nd, t1 = (float)(dd + 1) / nd;
+                        DrawLineEx((Vector2){ a.x + dx2 * t0, a.y + dy2 * t0 },
+                                   (Vector2){ a.x + dx2 * t1, a.y + dy2 * t1 },
+                                   1.0f, (Color){ 70, 82, 105, 160 });
+                    }
+                }
+            }
+
+            // nodes: hover + selection
+            Vector2 mp = GetMousePosition();
+            int hov = -1;
+            float hd = 15 * 15;
+            for (int k = 0; k < tn_n; k++) {
+                float dx2 = mp.x - npos[k].x, dy2 = mp.y - npos[k].y;
+                float d2 = dx2 * dx2 + dy2 * dy2;
+                if (d2 < hd) { hd = d2; hov = k; }
+            }
+            for (int k = 0; k < tn_n; k++) {
+                if (k == trace_sel)
+                    DrawCircleLines((int)npos[k].x, (int)npos[k].y, 8, (Color){ 235, 200, 120, 255 });
+                else if (k == hov)
+                    DrawCircleLines((int)npos[k].x, (int)npos[k].y, 8, (Color){ 150, 160, 180, 200 });
+            }
+            if (trace_flash > 0) {
+                trace_flash -= GetFrameTime();
+                DrawText("those two aren't connected", cx - 80, cy + (int)box - 6, 12,
+                         (Color){ 220, 110, 90, 255 });
+            }
+
+            if (IsMouseButtonReleased(MOUSE_BUTTON_LEFT) && trace_done_t <= 0 &&
+                !ui_mouse_over_ui()) {
+                if (hov < 0) {
+                    trace_sel = -1;
+                } else if (trace_sel < 0 || trace_sel == hov) {
+                    trace_sel = hov;
+                } else {
+                    bool matched = false;
+                    for (int sgi = 0; sgi < ts_n; sgi++) {
+                        if (ts_done[sgi]) continue;
+                        if ((ts_a[sgi] == trace_sel && ts_b[sgi] == hov) ||
+                            (ts_b[sgi] == trace_sel && ts_a[sgi] == hov)) {
+                            ts_done[sgi] = true;
+                            matched = true;
+                            break;
+                        }
+                    }
+                    if (matched) trace_sel = hov; // chain along the figure
+                    else { trace_flash = 1.2f; trace_sel = hov; }
+                }
+            }
+
+            int remaining = 0;
+            for (int sgi = 0; sgi < ts_n; sgi++) if (!ts_done[sgi]) remaining++;
+            DrawText(TextFormat("%d of %d strokes", ts_n - remaining, ts_n),
+                     24, 72, 12, (Color){ 150, 158, 175, 255 });
+
+            if (remaining == 0 && ts_n > 0 && trace_done_t <= 0) {
+                trace_done_t = 1.6f;
+                con_learned[trace_con] = true;
+                save_learn(&sv, cn->con);
+                save_write(&sv, "save.txt");
+                long got = journal_award(&journal, "observations.csv", jd,
+                                         cn->con, 25, "star chart");
+                snprintf(toast, sizeof toast, "%s learned!%s", cn->name,
+                         got ? " +25 RP" : "");
+                toast_t = 4;
+            }
+            if (trace_done_t > 0) {
+                trace_done_t -= GetFrameTime();
+                DrawText(TextFormat("%s!", cn->name),
+                         cx - MeasureText(cn->name, 30) / 2, cy - 20, 30,
+                         (Color){ 160, 210, 160, 255 });
+                if (trace_done_t <= 0) screen = SCR_SESSION;
+            }
+            if (ui_button((Rectangle){ (float)GetScreenWidth() - 180, (float)GetScreenHeight() - 56, 150, 34 },
+                          "Back to session") || IsKeyPressed(KEY_ESCAPE))
+                screen = SCR_SESSION;
+            EndDrawing();
+
+        } else if (screen == SCR_SHOP) {
+            bool do_back = IsKeyPressed(KEY_ESCAPE) || IsKeyPressed(KEY_S);
+            bool do_buy = IsKeyPressed(KEY_ENTER);
+            if (IsKeyPressed(KEY_DOWN)) shop_sel = (shop_sel + 1) % NSHOP;
+            if (IsKeyPressed(KEY_UP)) shop_sel = (shop_sel + NSHOP - 1) % NSHOP;
+
+            BeginDrawing();
+            ui_frame_start();
+            ClearBackground((Color){ 14, 16, 22, 255 });
+            DrawText(TextFormat("SHOP        RP %ld", rp_avail), 24, 20, 20, RAYWHITE);
+            for (int i = 0; i < NSHOP; i++) {
+                const ShopItem *it = &SHOP[i];
+                bool owned = item_owned(&sv, it);
+                Color c = owned ? (Color){ 110, 170, 110, 255 }
+                        : rp_avail >= it->price ? RAYWHITE : (Color){ 110, 116, 130, 255 };
+                Rectangle row = { 20, (float)(58 + i * 26), (float)GetScreenWidth() - 340, 24 };
+                if (ui_row(row, item_name(it),
+                           owned ? "owned" : TextFormat("%ld RP", it->price),
+                           i == shop_sel, c))
+                    shop_sel = i;
+                DrawText(it->note, (int)row.x + (int)row.width + 12,
+                         (int)row.y + 7, 10, (Color){ 130, 138, 155, 255 });
+            }
+            const ShopItem *cur = &SHOP[shop_sel];
+            bool prereq_ok = cur->kind != IT_MOUNT || sv.mount_level >= cur->index - 1;
+            bool can_buy = !item_owned(&sv, cur) && rp_avail >= cur->price && prereq_ok;
+            float by = (float)GetScreenHeight() - 48;
+            if (ui_button((Rectangle){ 24, by, 220, 36 },
+                          item_owned(&sv, cur) ? "Already owned"
+                          : !prereq_ok ? "Needs the previous mount tier"
+                          : rp_avail < cur->price ? "Not enough RP"
+                          : TextFormat("Buy - %ld RP", cur->price)))
+                do_buy = true;
+            if (ui_button((Rectangle){ 256, by, 140, 36 }, "Back")) do_back = true;
+            DrawText("club membership arrives with the next update",
+                     420, (int)by + 12, 12, (Color){ 110, 116, 130, 255 });
+            EndDrawing();
+
+            if (do_buy && can_buy) {
+                sv.rp_spent += cur->price;
+                switch (cur->kind) {
+                    case IT_SCOPE:
+                        sv.owned_scopes |= 1u << cur->index;
+                        scope_i = cur->index; // new glass gets first light
+                        gear.scope = &OPTICS_SCOPES[scope_i];
+                        eyepiece_on_swap(&eps, (unsigned)(ep_i * 7919 + scope_i));
+                        break;
+                    case IT_EP:     sv.owned_eps |= 1u << cur->index; break;
+                    case IT_FILTER: sv.owned_filters |= 1u << cur->index; break;
+                    case IT_MOUNT:
+                        sv.mount_level = cur->index;
+                        mount_set_mode(&mnt, sv.mount_level >= 2 ? MOUNT_EQ_TRACK : MOUNT_EQ);
+                        break;
+                    case IT_ACC:    sv.owned_acc |= 1u << cur->index; break;
+                }
+                save_write(&sv, "save.txt");
+            }
+            if (do_back) screen = SCR_CALENDAR;
+
+        } else { // SCR_JOURNAL
+            bool back = IsKeyPressed(KEY_ESCAPE);
+            BeginDrawing();
+            ui_frame_start();
+            ClearBackground((Color){ 14, 16, 22, 255 });
+            DrawText("OBSERVING JOURNAL", 24, 20, 20, RAYWHITE);
+
+            int mdone = 0;
+            for (int i = 0; i < cat->ndsos; i++)
+                if (journal_ever_logged(&journal, cat->dsos[i].id)) mdone++;
+            DrawText(TextFormat("Messier catalog: %d / %d", mdone, cat->ndsos),
+                     24, 56, 14, RAYWHITE);
+            DrawRectangle(24, 76, 400, 10, (Color){ 40, 44, 52, 255 });
+            DrawRectangle(24, 76, (int)(400.0f * mdone / (cat->ndsos ? cat->ndsos : 1)),
+                          10, (Color){ 110, 170, 110, 255 });
+
+            // the catalog wall: every Messier, lit when logged, click to inspect
+            for (int i = 0; i < cat->ndsos; i++) {
+                int col = i % 11, row = i / 11;
+                int tx2 = 24 + col * 56, ty2 = 104 + row * 18;
+                bool got = journal_ever_logged(&journal, cat->dsos[i].id);
+                Rectangle rr2 = { (float)tx2 - 3, (float)ty2 - 3, 52, 17 };
+                bool hov = CheckCollisionPointRec(GetMousePosition(), rr2);
+                if (i == journal_sel)
+                    DrawRectangleRec(rr2, (Color){ 44, 40, 52, 255 });
+                else if (hov)
+                    DrawRectangleRec(rr2, (Color){ 32, 36, 48, 255 });
+                if (hov && IsMouseButtonReleased(MOUSE_BUTTON_LEFT)) journal_sel = i;
+                DrawText(cat->dsos[i].id, tx2, ty2, 10,
+                         got ? (Color){ 130, 190, 130, 255 } : (Color){ 90, 96, 112, 255 });
+            }
+
+            int nlearn = 0;
+            for (int i = 0; i < cat->ncons && i < 128; i++) if (con_learned[i]) nlearn++;
+            int jx = 700;
+            DrawText(TextFormat("Constellations learned: %d / %d", nlearn, cat->ncons),
+                     jx, 56, 14, RAYWHITE);
+
+            // ---- selected object detail ----
+            if (journal_sel >= 0 && journal_sel < cat->ndsos) {
+                const Dso *d = &cat->dsos[journal_sel];
+                DrawRectangleLines(jx - 8, 82, 520, 168, (Color){ 60, 66, 80, 255 });
+                int ci = nearest_con(cat, d);
+                Color hd = RAYWHITE, tx3 = { 170, 178, 195, 255 };
+                DrawText(TextFormat("%s%s%s", d->id, d->common[0] ? " - " : "",
+                                    d->common), jx + 4, 92, 16, hd);
+                DrawText(TextFormat("%s in %s%s", dso_type_name(d->type),
+                                    ci >= 0 ? cat->cons[ci].name : "?",
+                                    ci >= 0 && ci < 128 && !con_learned[ci]
+                                        ? " (not yet traced)" : ""),
+                         jx + 4, 114, 12, tx3);
+                double rah = d->ra / 15.0;
+                int rh = (int)rah;
+                double rm = (rah - rh) * 60.0;
+                DrawText(TextFormat("RA %dh %04.1fm   Dec %+.0f deg %02.0f'   (%s)",
+                                    rh, rm, floor(fabs((double)d->dec)) * (d->dec < 0 ? -1 : 1),
+                                    (fabs((double)d->dec) - floor(fabs((double)d->dec))) * 60.0,
+                                    d->desig[0] ? d->desig : "-"),
+                         jx + 4, 134, 12, tx3);
+                DrawText(TextFormat("mag %.1f   size %.0f' x %.0f'", d->mag, d->maj, d->min),
+                         jx + 4, 154, 12, tx3);
+
+                // logging history (rescanned when the selection changes)
+                static int hist_for = -1;
+                static int hist_count;
+                static char hist_last[20];
+                if (hist_for != journal_sel) {
+                    hist_for = journal_sel;
+                    hist_count = 0;
+                    hist_last[0] = 0;
+                    FILE *hf = fopen("observations.csv", "r");
+                    if (hf) {
+                        char hb[200];
+                        while (fgets(hb, sizeof hb, hf)) {
+                            char hid[16], hdate[20];
+                            if (sscanf(hb, "%19[^,],%15[^,]", hdate, hid) == 2 &&
+                                !strcmp(hid, d->id)) {
+                                hist_count++;
+                                snprintf(hist_last, sizeof hist_last, "%.10s", hdate);
+                            }
+                        }
+                        fclose(hf);
+                    }
+                }
+                DrawText(hist_count
+                             ? TextFormat("logged %d time%s, last %s", hist_count,
+                                          hist_count == 1 ? "" : "s", hist_last)
+                             : "never logged",
+                         jx + 4, 174, 12,
+                         hist_count ? (Color){ 130, 190, 130, 255 }
+                                    : (Color){ 150, 120, 90, 255 });
+
+                // is it observable this evening? (22:00 local on the current day)
+                double eve = sv.today + 0.17 + 10.0 / 24.0;
+                double alt2, az2;
+                astro_altaz_from_j2000(eve, cfg->longitude, cfg->latitude,
+                                       d->ra, d->dec, &alt2, &az2);
+                const char *place = alt2 > 40 ? "high overhead" : alt2 > 20 ? "well placed"
+                                  : alt2 > 5 ? "low" : "not up";
+                DrawText(TextFormat("tonight at 10pm: %s (alt %.0f)", place, alt2),
+                         jx + 4, 194, 12,
+                         alt2 > 20 ? (Color){ 130, 190, 130, 255 }
+                                   : (Color){ 150, 158, 175, 255 });
+                double dlst = fmod(fmod(d->ra - astro_lst_deg(eve, cfg->longitude), 360.0)
+                                   + 360.0, 360.0);
+                double best_ra_month = dlst / 360.0 * 365.25;
+                if (alt2 <= 20 && d->dec > cfg->latitude - 90 + 5)
+                    DrawText(TextFormat("best in ~%.0f days", best_ra_month),
+                             jx + 4, 214, 12, (Color){ 150, 158, 175, 255 });
+                else if (d->dec <= cfg->latitude - 90 + 5)
+                    DrawText("never rises from this site", jx + 4, 214, 12,
+                             (Color){ 150, 120, 90, 255 });
+
+                if (ui_button((Rectangle){ (float)(jx + 360), 92, 144, 30 },
+                              save_has_target(&sv, d->id) ? "Remove from plan"
+                                                          : "Add to plan")) {
+                    save_toggle_target(&sv, d->id);
+                    save_write(&sv, "save.txt");
+                }
+
+                // where it sits in the sky: mini finder chart
+                draw_finder_map(cat, d, ci,
+                                (Rectangle){ (float)(jx - 8), 258, 520,
+                                             (float)GetScreenHeight() - 258 - 60 });
+            }
+
+            int ry2 = 320;
+            DrawText("Recent observations:", 24, ry2 - 20, 12, (Color){ 150, 158, 175, 255 });
+            FILE *jf = fopen("observations.csv", "r");
+            if (jf) {
+                char lines[10][120];
+                int nl = 0;
+                char buf[200];
+                if (fgets(buf, sizeof buf, jf)) {
+                    while (fgets(buf, sizeof buf, jf)) {
+                        char *nlp = strchr(buf, '\n');
+                        if (nlp) *nlp = 0;
+                        snprintf(lines[nl % 10], 120, "%s", buf);
+                        nl++;
+                    }
+                }
+                fclose(jf);
+                int shown = nl < 10 ? nl : 10;
+                for (int k = 0; k < shown; k++)
+                    DrawText(lines[(nl - shown + k) % 10], 24, ry2 + k * 16, 10,
+                             (Color){ 170, 178, 195, 255 });
+                if (!nl) DrawText("none yet - get outside", 24, ry2, 10,
+                                  (Color){ 100, 106, 120, 255 });
+            } else {
+                DrawText("none yet - get outside", 24, ry2, 10, (Color){ 100, 106, 120, 255 });
+            }
+
+            if (ui_button((Rectangle){ 24, (float)GetScreenHeight() - 48, 140, 36 }, "Back"))
+                back = true;
+            EndDrawing();
+            if (back) screen = SCR_CALENDAR;
+        }
+    }
+
+    save_write(&sv, "save.txt");
+    return 0;
+}

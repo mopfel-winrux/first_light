@@ -1,0 +1,154 @@
+const std = @import("std");
+
+pub fn build(b: *std.Build) void {
+    const target = b.standardTargetOptions(.{});
+    const optimize = b.standardOptimizeOption(.{});
+    const os = target.result.os.tag;
+
+    const cflags = [_][]const u8{
+        "-std=gnu11",
+        "-fno-sanitize=undefined",
+        "-DPLATFORM_DESKTOP",
+        "-DGRAPHICS_API_OPENGL_33",
+    };
+    const cflags_x11 = cflags ++ [_][]const u8{"-D_GLFW_X11"};
+
+    const raylib_sources = [_][]const u8{
+        "vendor/raylib/rcore.c",
+        "vendor/raylib/rshapes.c",
+        "vendor/raylib/rtextures.c",
+        "vendor/raylib/rtext.c",
+        "vendor/raylib/rmodels.c",
+        "vendor/raylib/raudio.c",
+        "vendor/raylib/utils.c",
+    };
+    const game_sources = [_][]const u8{
+        "src/main.c",
+        "src/astro.c",
+        "src/config.c",
+        "src/catalog.c",
+        "src/chart.c",
+        "src/optics.c",
+        "src/skymodel.c",
+        "src/mount.c",
+        "src/journal.c",
+        "src/eyepiece.c",
+        "src/sandbox.c",
+        "src/game.c",
+        "src/weather.c",
+        "src/save.c",
+        "src/ui.c",
+        "src/solarsys.c",
+        "src/events.c",
+    };
+    const cflags_sandbox = cflags ++ [_][]const u8{"-DSTARGAZER_SANDBOX"};
+
+    const exe = addApp(b, "first-light", &game_sources, &raylib_sources, &cflags, &cflags_x11, target, optimize, os);
+    const sandbox = addApp(b, "first-light-sandbox", &game_sources, &raylib_sources, &cflags_sandbox, &cflags_x11, target, optimize, os);
+
+    // Everything installs into one shippable folder: zig-out/stargazer/
+    // (native and cross-built exes coexist there next to data/ and settings.cfg).
+    const game_dir: std.Build.InstallDir = .{ .custom = "first-light" };
+    const install_exe = b.addInstallArtifact(exe, .{ .dest_dir = .{ .override = game_dir } });
+    b.getInstallStep().dependOn(&install_exe.step);
+    const install_sandbox = b.addInstallArtifact(sandbox, .{ .dest_dir = .{ .override = game_dir } });
+    b.getInstallStep().dependOn(&install_sandbox.step);
+    const install_data = b.addInstallDirectory(.{
+        .source_dir = b.path("data"),
+        .install_dir = game_dir,
+        .install_subdir = "data",
+    });
+    b.getInstallStep().dependOn(&install_data.step);
+    const install_cfg = b.addInstallFile(b.path("settings.cfg"), "first-light/settings.cfg");
+    b.getInstallStep().dependOn(&install_cfg.step);
+
+    const run_cmd = b.addRunArtifact(exe);
+    run_cmd.setCwd(b.path("."));
+    const run_step = b.step("run", "Build and run First Light (the game)");
+    run_step.dependOn(&run_cmd.step);
+    const run_sb = b.addRunArtifact(sandbox);
+    run_sb.setCwd(b.path("."));
+    const run_sb_step = b.step("run-sandbox", "Build and run the sandbox planetarium");
+    run_sb_step.dependOn(&run_sb.step);
+
+    // Headless astronomy-math test binary (no raylib).
+    const test_mod = b.createModule(.{
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    });
+    test_mod.addCSourceFiles(.{
+        .files = &.{ "src/test_astro.c", "src/astro.c" },
+        .flags = &.{ "-std=gnu11", "-fno-sanitize=undefined" },
+    });
+    const test_exe = b.addExecutable(.{ .name = "test_astro", .root_module = test_mod });
+    b.installArtifact(test_exe);
+    const test_run = b.addRunArtifact(test_exe);
+    const test_step = b.step("test-astro", "Run astronomy math checks");
+    test_step.dependOn(&test_run.step);
+}
+
+fn addApp(
+    b: *std.Build,
+    name: []const u8,
+    game_sources: []const []const u8,
+    raylib_sources: []const []const u8,
+    cflags: []const []const u8,
+    cflags_x11: []const []const u8,
+    target: std.Build.ResolvedTarget,
+    optimize: std.builtin.OptimizeMode,
+    os: std.Target.Os.Tag,
+) *std.Build.Step.Compile {
+    const mod = b.createModule(.{
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    });
+    mod.addIncludePath(b.path("vendor/raylib"));
+    mod.addIncludePath(b.path("vendor/raylib/external/glfw/include"));
+    if (os == .linux) {
+        // Vendored X11 extension headers (GLFW dlopens the libs at runtime,
+        // so only headers are needed; saves requiring -dev packages).
+        mod.addIncludePath(b.path("vendor/x11-headers"));
+    }
+
+    const plat_flags = if (os == .linux) cflags_x11 else cflags;
+    mod.addCSourceFiles(.{ .files = game_sources, .flags = cflags });
+    mod.addCSourceFiles(.{ .files = raylib_sources, .flags = plat_flags });
+
+    switch (os) {
+        .windows => {
+            mod.addCSourceFiles(.{ .files = &.{"vendor/raylib/rglfw.c"}, .flags = plat_flags });
+            mod.linkSystemLibrary("winmm", .{});
+            mod.linkSystemLibrary("gdi32", .{});
+            mod.linkSystemLibrary("opengl32", .{});
+            mod.linkSystemLibrary("user32", .{});
+            mod.linkSystemLibrary("shell32", .{});
+        },
+        .macos => {
+            mod.addCSourceFiles(.{
+                .files = &.{"vendor/raylib/rglfw.c"},
+                .flags = plat_flags,
+                .language = .objective_c,
+            });
+            mod.linkFramework("Cocoa", .{});
+            mod.linkFramework("IOKit", .{});
+            mod.linkFramework("CoreVideo", .{});
+            mod.linkFramework("OpenGL", .{});
+            mod.linkFramework("CoreAudio", .{});
+            mod.linkFramework("AudioToolbox", .{});
+            mod.linkFramework("CoreFoundation", .{});
+        },
+        else => { // linux & friends
+            mod.addCSourceFiles(.{ .files = &.{"vendor/raylib/rglfw.c"}, .flags = cflags_x11 });
+            mod.linkSystemLibrary("X11", .{});
+            mod.linkSystemLibrary("GL", .{});
+            mod.linkSystemLibrary("m", .{});
+            mod.linkSystemLibrary("pthread", .{});
+            mod.linkSystemLibrary("dl", .{});
+            mod.linkSystemLibrary("rt", .{});
+        },
+    }
+
+    return b.addExecutable(.{ .name = name, .root_module = mod });
+}

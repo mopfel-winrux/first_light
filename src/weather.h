@@ -1,0 +1,21 @@
+#ifndef WEATHER_H
+#define WEATHER_H
+
+// Nightly conditions, deterministic per (night, world seed) so the forecast
+// and the reality always agree with themselves. Nights are indexed by
+// floor(JD) of the evening's date.
+
+typedef struct {
+    float cloud;          // 0 clear .. 1 overcast
+    float seeing_arcsec;  // FWHM
+    float transparency;   // 0..1
+} Weather;
+
+Weather weather_for_night(long night, unsigned world_seed);
+
+// Forecast as seen `today` for `night` (0-2 days ahead). Error grows with
+// lead time. confidence: 1 tonight .. ~0.4 at +2 days.
+Weather weather_forecast(long night, long today, unsigned world_seed,
+                         float *confidence);
+
+#endif

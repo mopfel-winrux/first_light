@@ -1,0 +1,527 @@
+<title>Stargazer — UI Wireframes</title>
+<style>
+  :root {
+    --bg: #f0f1f4;
+    --panel: #ffffff;
+    --ink: #232936;
+    --ink-soft: #5a6375;
+    --line: #9aa3b5;
+    --line-soft: #c6ccd8;
+    --accent: #c9403b;
+    --accent-ink: #ffffff;
+    --frame-bg: #f7f8fa;
+    --sky: #e7eaf0;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0f1319;
+      --panel: #151b26;
+      --ink: #d5dbe8;
+      --ink-soft: #8b95a8;
+      --line: #55617a;
+      --line-soft: #333d50;
+      --accent: #e0524d;
+      --accent-ink: #14090a;
+      --frame-bg: #10151f;
+      --sky: #0b0e15;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #0f1319; --panel: #151b26; --ink: #d5dbe8; --ink-soft: #8b95a8;
+    --line: #55617a; --line-soft: #333d50; --accent: #e0524d; --accent-ink: #14090a;
+    --frame-bg: #10151f; --sky: #0b0e15;
+  }
+  :root[data-theme="light"] {
+    --bg: #f0f1f4; --panel: #ffffff; --ink: #232936; --ink-soft: #5a6375;
+    --line: #9aa3b5; --line-soft: #c6ccd8; --accent: #c9403b; --accent-ink: #ffffff;
+    --frame-bg: #f7f8fa; --sky: #e7eaf0;
+  }
+
+  * { box-sizing: border-box; }
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    line-height: 1.55;
+    margin: 0;
+    padding: 2.5rem 1.25rem 5rem;
+  }
+  main { max-width: 900px; margin: 0 auto; }
+
+  .mono { font-family: ui-monospace, "SF Mono", "Cascadia Code", Menlo, Consolas, monospace; }
+
+  header.doc { margin-bottom: 2.5rem; }
+  .eyebrow {
+    font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    font-size: 0.72rem; letter-spacing: 0.14em; text-transform: uppercase;
+    color: var(--accent); margin: 0 0 0.5rem;
+  }
+  h1 { font-size: 1.9rem; margin: 0 0 0.4rem; letter-spacing: -0.01em; text-wrap: balance; }
+  .sub { color: var(--ink-soft); max-width: 62ch; margin: 0; }
+
+  h2 {
+    font-size: 1.15rem; margin: 3.2rem 0 0.2rem;
+    padding-top: 1.2rem; border-top: 1px solid var(--line-soft);
+  }
+  h2 .num {
+    font-family: ui-monospace, Menlo, Consolas, monospace;
+    color: var(--accent); font-size: 0.85rem; margin-right: 0.5rem;
+  }
+  .purpose { color: var(--ink-soft); margin: 0.2rem 0 1.1rem; max-width: 68ch; }
+
+  /* ---- wireframe frames ---- */
+  .wf {
+    background: var(--frame-bg);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    padding: 10px;
+    display: flex; flex-direction: column; gap: 8px;
+    font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    font-size: 0.68rem;
+    color: var(--ink-soft);
+    position: relative;
+  }
+  .wf, .wf * { min-width: 0; }
+  .row { display: flex; gap: 8px; }
+  .col { display: flex; flex-direction: column; gap: 8px; }
+  .grow { flex: 1; }
+
+  .box {
+    border: 1px dashed var(--line);
+    border-radius: 4px;
+    padding: 6px 8px;
+    position: relative;
+  }
+  .box.solid { border-style: solid; }
+  .box.fill { background: var(--panel); }
+  .box.sky { background: var(--sky); border-style: solid; }
+
+  .lbl {
+    font-size: 0.62rem; letter-spacing: 0.08em; text-transform: uppercase;
+    color: var(--ink-soft);
+  }
+  .val { color: var(--ink); }
+  .btn {
+    border: 1px solid var(--line); border-radius: 4px;
+    padding: 4px 10px; text-align: center; color: var(--ink);
+    background: var(--panel); white-space: nowrap;
+  }
+  .btn.primary { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+  .dim { opacity: 0.45; }
+
+  /* callout dots */
+  .dot {
+    position: absolute; z-index: 3;
+    width: 18px; height: 18px; border-radius: 50%;
+    background: var(--accent); color: var(--accent-ink);
+    font-size: 0.66rem; font-weight: 700;
+    display: flex; align-items: center; justify-content: center;
+    font-family: ui-monospace, Menlo, Consolas, monospace;
+  }
+  .dot.tr { top: -8px; right: -6px; }
+  .dot.tl { top: -8px; left: -6px; }
+  .dot.br { bottom: -8px; right: -6px; }
+  .dot.bl { bottom: -8px; left: -6px; }
+
+  ol.legend {
+    margin: 0.9rem 0 0; padding: 0;
+    list-style: none;
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+    gap: 0.35rem 1.5rem;
+  }
+  ol.legend li {
+    padding-left: 1.7rem; position: relative;
+    font-size: 0.86rem; color: var(--ink-soft);
+  }
+  ol.legend li strong { color: var(--ink); font-weight: 600; }
+  ol.legend li::before {
+    content: attr(data-n);
+    position: absolute; left: 0; top: 0.18rem;
+    width: 17px; height: 17px; border-radius: 50%;
+    background: var(--accent); color: var(--accent-ink);
+    font-size: 0.63rem; font-weight: 700;
+    display: flex; align-items: center; justify-content: center;
+    font-family: ui-monospace, Menlo, Consolas, monospace;
+  }
+
+  /* calendar grid */
+  .cal { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
+  .day {
+    border: 1px dashed var(--line-soft); border-radius: 3px;
+    padding: 3px 4px; min-height: 44px; position: relative;
+    display: flex; flex-direction: column; justify-content: space-between;
+  }
+  .day .d { font-size: 0.6rem; }
+  .day .moon { align-self: flex-end; font-size: 0.7rem; }
+  .day.past { opacity: 0.3; }
+  .day.past::after {
+    content: ""; position: absolute; inset: 0;
+    background: linear-gradient(to top right, transparent 47%, var(--line) 48%, var(--line) 52%, transparent 53%);
+  }
+  .day.today { border: 1.5px solid var(--accent); border-style: solid; }
+  .day .wx { font-size: 0.6rem; color: var(--ink); }
+
+  /* eyepiece */
+  .ep-wrap { display: flex; align-items: center; justify-content: center; padding: 8px 0; }
+  .ep {
+    width: 250px; height: 250px; border-radius: 50%;
+    border: 2px solid var(--line); background: var(--sky);
+    position: relative; flex-shrink: 0;
+    background-image:
+      radial-gradient(circle 1.5px at 30% 40%, var(--ink-soft) 99%, transparent),
+      radial-gradient(circle 1px at 60% 25%, var(--ink-soft) 99%, transparent),
+      radial-gradient(circle 1px at 70% 65%, var(--ink-soft) 99%, transparent),
+      radial-gradient(circle 1.5px at 45% 70%, var(--ink-soft) 99%, transparent),
+      radial-gradient(circle 1px at 22% 62%, var(--ink-soft) 99%, transparent);
+  }
+  .ep .fuzzy {
+    position: absolute; left: 52%; top: 44%;
+    width: 26px; height: 16px; border-radius: 50%;
+    background: var(--ink-soft); opacity: 0.35; filter: blur(4px);
+    transform: rotate(-20deg);
+  }
+  .ep .gaze {
+    position: absolute; left: 34%; top: 56%;
+    width: 12px; height: 12px; border-radius: 50%;
+    border: 1px solid var(--accent);
+  }
+  .ep .driftarrow {
+    position: absolute; right: 18px; top: 20px;
+    color: var(--ink-soft); font-size: 0.8rem;
+  }
+
+  .chart {
+    background: var(--sky); border: 1px solid var(--line); border-radius: 4px;
+    position: relative; height: 240px; overflow: hidden;
+    background-image:
+      radial-gradient(circle 1.5px at 15% 30%, var(--ink-soft) 99%, transparent),
+      radial-gradient(circle 1px at 28% 55%, var(--ink-soft) 99%, transparent),
+      radial-gradient(circle 2px at 42% 22%, var(--ink-soft) 99%, transparent),
+      radial-gradient(circle 1px at 55% 48%, var(--ink-soft) 99%, transparent),
+      radial-gradient(circle 1.5px at 68% 30%, var(--ink-soft) 99%, transparent),
+      radial-gradient(circle 1px at 80% 60%, var(--ink-soft) 99%, transparent),
+      radial-gradient(circle 1.5px at 88% 25%, var(--ink-soft) 99%, transparent),
+      radial-gradient(circle 1px at 35% 70%, var(--ink-soft) 99%, transparent);
+  }
+  .chart .horizon {
+    position: absolute; left: 0; right: 0; bottom: 0; height: 26px;
+    background: var(--frame-bg); border-top: 1px solid var(--line);
+    display: flex; justify-content: space-around; align-items: center;
+  }
+  .chart .constline {
+    position: absolute; border-top: 1px solid var(--ink-soft); opacity: 0.6;
+  }
+  .chart .fovbox {
+    position: absolute; left: 44%; top: 32%;
+    width: 34px; height: 34px; border: 1.5px solid var(--accent); border-radius: 3px;
+  }
+
+  .knob {
+    display: flex; align-items: center; gap: 6px;
+  }
+  .knob .track {
+    flex: 1; height: 4px; background: var(--line-soft); border-radius: 2px; position: relative;
+  }
+  .knob .thumb {
+    position: absolute; top: -4px; left: 60%;
+    width: 12px; height: 12px; border-radius: 50%;
+    background: var(--ink-soft);
+  }
+  .bar { height: 7px; background: var(--line-soft); border-radius: 3px; overflow: hidden; }
+  .bar i { display: block; height: 100%; background: var(--ink-soft); }
+
+  .tabs { display: flex; gap: 4px; }
+  .tab { border: 1px dashed var(--line); border-bottom: none; border-radius: 4px 4px 0 0; padding: 3px 8px; }
+  .tab.on { border-style: solid; background: var(--panel); color: var(--ink); }
+
+  .note {
+    border-left: 3px solid var(--accent);
+    padding: 0.15rem 0 0.15rem 0.9rem;
+    color: var(--ink-soft); font-size: 0.87rem;
+    margin: 1.1rem 0 0; max-width: 66ch;
+  }
+  .mermaid-wrap { overflow-x: auto; margin: 1rem 0 0; }
+  .flow {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+    font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 0.72rem;
+  }
+  .flow .fbox {
+    border: 1px solid var(--line); border-radius: 4px; padding: 5px 10px;
+    background: var(--panel); color: var(--ink); white-space: nowrap;
+  }
+  .flow .arr { color: var(--ink-soft); }
+  .flow .fbox.hub { border-color: var(--accent); }
+  @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+</style>
+
+<main>
+<header class="doc">
+  <p class="eyebrow">Stargazer · design doc · v1</p>
+  <h1>UI Wireframes</h1>
+  <p class="sub">Six screens plus the polar-alignment overlay. Dashed boxes are layout regions, red dots are numbered callouts explained under each frame. Everything here maps to a section of <span class="mono">SPEC.md</span>.</p>
+</header>
+
+<section>
+  <h2><span class="num">0</span>Screen flow</h2>
+  <p class="purpose">The Calendar is the hub — every night starts and ends there. Time only moves forward, so the loop is a one-way ratchet through the year.</p>
+  <div class="mermaid-wrap">
+    <div class="flow">
+      <span class="fbox">Main Menu</span><span class="arr">→</span>
+      <span class="fbox hub">Calendar (hub)</span><span class="arr">→</span>
+      <span class="fbox">Session Setup</span><span class="arr">→</span>
+      <span class="fbox dim">Polar Align (EQ only)</span><span class="arr">→</span>
+      <span class="fbox">Chart View</span><span class="arr">⇄</span>
+      <span class="fbox">Eyepiece View</span><span class="arr">→</span>
+      <span class="fbox hub">dawn → Calendar</span>
+    </div>
+    <div class="flow" style="margin-top:6px">
+      <span class="fbox hub">Calendar</span><span class="arr">⇄</span>
+      <span class="fbox">Shop</span>
+      <span class="arr" style="margin-left:10px"></span>
+      <span class="fbox hub">Calendar</span><span class="arr">⇄</span>
+      <span class="fbox">Journal</span>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2><span class="num">1</span>Calendar — the planning hub</h2>
+  <p class="purpose">Where you decide <em>which</em> nights are worth spending. Moon phase is known all month (it's deterministic); weather exists only 2–3 days out. Skipping is permanent.</p>
+  <div class="wf">
+    <div class="row">
+      <div class="box solid grow"><span class="lbl">JUL 2026</span> &nbsp; <span class="val">Night 142 · Day 388</span></div>
+      <div class="box solid"><span class="lbl">RP</span> <span class="val">1,240</span><span class="dot tr">1</span></div>
+      <div class="btn">Journal</div><div class="btn">Shop</div><div class="btn dim">Options</div>
+    </div>
+    <div class="row">
+      <div class="col grow">
+        <div class="box" style="position:relative">
+          <div class="cal">
+            <div class="day past"><span class="d">19</span><span class="moon">🌒</span></div>
+            <div class="day past"><span class="d">20</span><span class="moon">🌒</span></div>
+            <div class="day past"><span class="d">21</span><span class="moon">🌓</span></div>
+            <div class="day today"><span class="d">22</span><span class="wx">☁ 20%</span><span class="moon">🌓</span></div>
+            <div class="day"><span class="d">23</span><span class="wx">☁ 60%</span><span class="moon">🌔</span></div>
+            <div class="day"><span class="d">24</span><span class="wx">☁ 90%?</span><span class="moon">🌔</span></div>
+            <div class="day"><span class="d">25</span><span class="wx dim">wx: —</span><span class="moon">🌔</span></div>
+            <div class="day"><span class="d">26</span><span class="wx dim">wx: —</span><span class="moon">🌕</span></div>
+            <div class="day"><span class="d">27</span><span class="wx dim">wx: —</span><span class="moon">🌕</span></div>
+            <div class="day"><span class="d">28</span><span class="wx dim">wx: —</span><span class="moon">🌖</span></div>
+            <div class="day"><span class="d">29</span><span class="wx dim">wx: —</span><span class="moon">🌖</span></div>
+            <div class="day"><span class="d">30</span><span class="wx dim">wx: —</span><span class="moon">🌗</span></div>
+            <div class="day"><span class="d">31</span><span class="wx dim">wx: —</span><span class="moon">🌗</span></div>
+            <div class="day"><span class="d">1</span><span class="wx dim">wx: —</span><span class="moon">🌘</span></div>
+          </div>
+          <span class="dot tl">2</span><span class="dot br">3</span>
+        </div>
+      </div>
+      <div class="col" style="width:34%">
+        <div class="box fill grow" style="position:relative">
+          <span class="lbl">Tonight · Wed Jul 22</span><br>
+          <span class="val">Sunset 20:37 · Dark 22:04</span><br>
+          <span class="val">Moon 58% · sets 01:12</span><br>
+          <span class="val">Forecast: ☁ 20% · Seeing 3/5 · Transp 4/5</span><br>
+          <span class="val dim">Highlights: M13 well placed · Saturn rises 23:40</span>
+          <span class="dot tr">4</span>
+        </div>
+        <div class="btn primary">Begin Session ▸</div>
+        <div class="btn" style="position:relative">Skip to selected day ▸<span class="dot br">5</span></div>
+      </div>
+    </div>
+  </div>
+  <ol class="legend">
+    <li data-n="1"><strong>RP balance</strong> always visible — the one currency.</li>
+    <li data-n="2"><strong>Past days</strong> struck through and inert. Time is forward-only; no going back.</li>
+    <li data-n="3"><strong>Moon phase for every day</strong>, but weather (<span class="mono">☁ %</span>) only on the next 2–3 days — day 3 already shows a hedged "?" value. Beyond that: <span class="mono">wx: —</span>.</li>
+    <li data-n="4"><strong>Night detail panel</strong>: twilight times, moon rise/set, forecast if in range, and a hint of what's well placed (drives learning the seasons).</li>
+    <li data-n="5"><strong>Skip warning</strong>: confirming shows "You will pass 3 nights. This can't be undone."</li>
+  </ol>
+</section>
+
+<section>
+  <h2><span class="num">2</span>Session Setup — the loadout</h2>
+  <p class="purpose">Pick what you're rolling out to the pad. The summary panel does the optics math live, so gear choices teach the formulas by osmosis.</p>
+  <div class="wf">
+    <div class="row">
+      <div class="box solid grow"><span class="lbl">Session setup · Wed Jul 22 · GHRO</span></div>
+    </div>
+    <div class="row">
+      <div class="col grow">
+        <div class="box"><span class="lbl">Telescope</span><br><span class="val">● 150mm f/8 Dobsonian</span><br><span class="dim">○ 60mm f/12 refractor</span></div>
+        <div class="box" style="position:relative"><span class="lbl">Mount</span><br><span class="val">● Alt-az (manual)</span><br><span class="dim">○ EQ (manual) — needs polar align</span><span class="dot tr">1</span></div>
+        <div class="box"><span class="lbl">Eyepiece case</span><br><span class="val">☑ 25mm ☑ 10mm ☐ 6mm</span> &nbsp; <span class="lbl">Filters</span> <span class="val">☐ UHC</span></div>
+      </div>
+      <div class="col" style="width:38%">
+        <div class="box fill grow" style="position:relative">
+          <span class="lbl">Tonight with this rig</span><br>
+          <span class="val">Mag: 48× / 120×</span><br>
+          <span class="val">True FOV: 1.0° / 0.42°</span><br>
+          <span class="val">Exit pupil: 3.1 / 1.25 mm</span><br>
+          <span class="val">Limiting mag: ~12.4</span><br>
+          <span class="val dim">Sky: Bortle 4 · Moon 58%</span>
+          <span class="dot tr">2</span>
+        </div>
+        <div class="btn primary">Roll out ▸</div>
+      </div>
+    </div>
+  </div>
+  <ol class="legend">
+    <li data-n="1"><strong>Mount choice</strong> changes downstream flow: EQ inserts the polar-alignment overlay (screen 6) before observing.</li>
+    <li data-n="2"><strong>Live optics summary</strong> — recalculates as you toggle gear; limiting magnitude already folds in tonight's moon and the configured Bortle.</li>
+  </ol>
+</section>
+
+<section>
+  <h2><span class="num">3</span>Session — Chart view</h2>
+  <p class="purpose">The whole visible sky, pannable and zoomable. This is where star hopping is planned and where time can be compressed while you wait for a target to rise.</p>
+  <div class="wf">
+    <div class="row">
+      <div class="col grow">
+        <div class="chart">
+          <div class="constline" style="left:12%; top:28%; width:80px; transform:rotate(18deg)"></div>
+          <div class="constline" style="left:20%; top:38%; width:60px; transform:rotate(-30deg)"></div>
+          <div class="constline" style="left:63%; top:26%; width:70px; transform:rotate(40deg)"></div>
+          <div class="fovbox"></div>
+          <span style="position:absolute; left:10%; top:20%; color:var(--ink)">Lyra</span>
+          <span class="dim" style="position:absolute; left:62%; top:18%">? ? ?</span>
+          <div class="horizon">
+            <span>N</span><span>NE</span><span>E</span><span>SE</span><span>S</span>
+          </div>
+          <span class="dot tl" style="left:42%; top:26%">2</span>
+          <span class="dot tr" style="right:28%; top:10%">3</span>
+        </div>
+      </div>
+      <div class="col" style="width:26%">
+        <div class="box"><span class="lbl">Target list</span><br><span class="val">M13 ▸ alt 71°</span><br><span class="val">M57 ▸ alt 64°</span><br><span class="dim">M27 rises 22:50</span></div>
+        <div class="box dim" style="position:relative"><span class="lbl">Search (GoTo)</span><br>🔒 requires GoTo mount<span class="dot tr">4</span></div>
+        <div class="btn primary">To eyepiece ⤵</div>
+      </div>
+    </div>
+    <div class="row">
+      <div class="box solid grow" style="position:relative">
+        <span class="lbl">Time</span> <span class="val">⏸ ▶1× ▶▶30× ▶▶▶</span> · <span class="val">23:12 EDT · LST 18:44</span> · <span class="val dim">Seeing 3/5 Transp 4/5</span>
+        <span class="dot tr">1</span>
+      </div>
+      <div class="btn">End session</div>
+    </div>
+  </div>
+  <ol class="legend">
+    <li data-n="1"><strong>Time controls live here</strong> — chart view allows acceleration (default 30×, from <span class="mono">settings.cfg</span>). Entering the eyepiece drops to 1×.</li>
+    <li data-n="2"><strong>Scope aim indicator</strong>: red box shows the current eyepiece's true FOV at the scope's aim point — the bridge between chart and eyepiece for star hopping.</li>
+    <li data-n="3"><strong>Knowledge layer</strong>: learned constellations get lines + labels ("Lyra"); unlearned regions show bare stars ("? ? ?").</li>
+    <li data-n="4"><strong>Locked affordances stay visible</strong> — the search box is present but locked until GoTo, so the upgrade is legible from day one.</li>
+  </ol>
+</section>
+
+<section>
+  <h2><span class="num">4</span>Session — Eyepiece view</h2>
+  <p class="purpose">The heart of the game. Real time, real drift, real dimness. Everything outside the circle is instrument and technique.</p>
+  <div class="wf">
+    <div class="row">
+      <div class="col grow">
+        <div class="ep-wrap" style="position:relative">
+          <div class="ep">
+            <div class="fuzzy"></div>
+            <div class="gaze"></div>
+            <span class="driftarrow">↘ drift</span>
+          </div>
+          <span class="dot" style="left:calc(50% + 70px); top:36%">1</span>
+          <span class="dot" style="left:calc(50% - 118px); top:62%">2</span>
+          <span class="dot" style="left:calc(50% + 96px); top:12%">3</span>
+        </div>
+      </div>
+      <div class="col" style="width:30%">
+        <div class="box"><span class="lbl">Eyepiece</span><br><span class="val">● 25mm (48×, 1.0°)</span><br><span class="dim">○ 10mm (120×, 0.42°)</span></div>
+        <div class="box"><span class="lbl">Filter</span> <span class="val">none ▾</span></div>
+        <div class="box" style="position:relative"><span class="lbl">Focus</span>
+          <div class="knob"><span>−</span><div class="track"><div class="thumb"></div></div><span>+</span></div>
+          <span class="dot tr">4</span>
+        </div>
+        <div class="box"><span class="lbl">Nudge</span><br><span class="val">←→ azimuth · ↑↓ altitude</span><br><span class="dim">(EQ mount: RA / Dec)</span></div>
+        <div class="btn primary" style="position:relative">Log observation ◔<span class="dot tr">5</span></div>
+      </div>
+    </div>
+    <div class="row">
+      <div class="box solid grow"><span class="lbl">23:14 EDT · 1× real time</span> · <span class="val">aim: near M57?</span> · <span class="val dim">field: 1.0° · lim mag 12.4</span></div>
+      <div class="btn">To chart ⤴</div>
+    </div>
+  </div>
+  <ol class="legend">
+    <li data-n="1"><strong>The target as it actually looks</strong>: a faint smudge, not a poster. Surface-brightness model decides what renders.</li>
+    <li data-n="2"><strong>Averted-vision gaze marker</strong>: your "eye" follows the cursor; faint objects brighten slightly when your gaze is <em>beside</em> them, not on them.</li>
+    <li data-n="3"><strong>Drift indicator</strong> (subtle): field slides at real sidereal rate in mount-appropriate direction; time runs at 1× here so nudging to re-center is a fair, learnable skill.</li>
+    <li data-n="4"><strong>Focus knob</strong> — must refocus after swapping eyepieces; seeing wobble rides on top at high power.</li>
+    <li data-n="5"><strong>Log button with dwell ring</strong>: fills while the identified target stays in the field; pays RP on completion. Misidentifying (logging the wrong fuzzy) pays nothing and marks the journal entry "unconfirmed."</li>
+  </ol>
+</section>
+
+<section>
+  <h2><span class="num">5</span>Journal & Shop (paired utility screens)</h2>
+  <p class="purpose">Left: the record of everything you've seen and learned. Right: where RP becomes aperture. Shown compact — both are list-driven screens sharing one layout language.</p>
+  <div class="row" style="display:flex; gap:12px; flex-wrap:wrap">
+    <div class="wf" style="flex:1; min-width:300px">
+      <div class="tabs"><span class="tab on">Log</span><span class="tab">Messier</span><span class="tab">NGC</span><span class="tab">Solar Sys</span><span class="tab">Events</span></div>
+      <div class="box" style="position:relative"><span class="lbl">Messier progress</span>
+        <div class="bar" style="margin-top:4px"><i style="width:38%"></i></div>
+        <span class="val">42 / 110</span>
+        <span class="dot tr">1</span>
+      </div>
+      <div class="box fill">
+        <span class="val">Jul 20 · M13 · 150mm Dob · 120× · seeing 4/5 · ★ best view yet</span><br>
+        <span class="val dim">Jul 20 · M92 · 150mm Dob · 48×</span><br>
+        <span class="val dim">Jul 18 · Albireo · 60mm · 36× · first light!</span>
+      </div>
+    </div>
+    <div class="wf" style="flex:1; min-width:300px">
+      <div class="row">
+        <div class="box solid grow"><span class="lbl">Shop</span></div>
+        <div class="box solid"><span class="lbl">RP</span> <span class="val">1,240</span></div>
+      </div>
+      <div class="row">
+        <div class="box grow"><span class="lbl">Scopes ▸</span><br><span class="lbl dim">Mounts · Eyepieces · Filters · Club</span></div>
+      </div>
+      <div class="box fill" style="position:relative">
+        <span class="val">EQ mount (manual) — 1,500 RP</span><br>
+        <span class="val dim">Tracks with one axis · needs polar alignment</span><br>
+        <span class="val dim">Preview: drift becomes single-axis</span>
+        <span class="dot tr">2</span>
+      </div>
+      <div class="box dim"><span class="val">Club membership — 2,000 RP · unlocks dark-site nights (Bortle 2)</span></div>
+    </div>
+  </div>
+  <ol class="legend">
+    <li data-n="1"><strong>Completion trackers per catalog</strong> — the long-arc goals (Messier 110, NGC list, lunar features, events witnessed).</li>
+    <li data-n="2"><strong>Every item states its mechanical effect</strong> in plain words, so purchases are strategy, not stat noise.</li>
+  </ol>
+</section>
+
+<section>
+  <h2><span class="num">6</span>Polar Alignment — session-start overlay (EQ only)</h2>
+  <p class="purpose">A 20-second mini-game, not a chore: nudge the mount axis until Polaris sits in the offset reticle. Your residual error becomes tonight's drift.</p>
+  <div class="wf" style="max-width:520px">
+    <div class="row">
+      <div class="ep-wrap grow" style="position:relative">
+        <div class="ep" style="width:170px; height:170px">
+          <div style="position:absolute; inset:30%; border:1px dashed var(--line); border-radius:50%"></div>
+          <div style="position:absolute; left:58%; top:30%; width:5px; height:5px; border-radius:50%; background:var(--ink)"></div>
+          <div style="position:absolute; left:50%; top:22%; width:8px; height:8px; border:1px solid var(--accent); border-radius:50%"></div>
+        </div>
+        <span class="dot" style="left:calc(50% + 40px); top:18%">1</span>
+      </div>
+      <div class="col" style="width:42%">
+        <div class="box"><span class="lbl">Alt / Az bolts</span><br><span class="val">↑↓ / ←→ fine-adjust</span></div>
+        <div class="box fill"><span class="lbl">Alignment</span><br><span class="val">GOOD — drift ≈ 2″/s</span>
+          <div class="bar" style="margin-top:4px"><i style="width:72%"></i></div>
+        </div>
+        <div class="btn primary">Accept ▸</div>
+      </div>
+    </div>
+  </div>
+  <ol class="legend">
+    <li data-n="1"><strong>Polaris vs. the offset circle</strong> — the true pole isn't Polaris; the reticle ring shows where Polaris <em>should</em> sit for tonight's time. Distance from ring = residual drift all night. The polar-scope upgrade widens tolerance and adds the ring guide.</li>
+  </ol>
+</section>
+
+<p class="note">Tuning hooks visible in these screens — Bortle value, time scales, drift multiplier, RP prices — all live in <span class="mono">settings.cfg</span> (SPEC §9a), reloadable in-game with a debug key so we can iterate without recompiling.</p>
+
+</main>

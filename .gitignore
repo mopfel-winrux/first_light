@@ -1,0 +1,8 @@
+zig-out/
+.zig-cache/
+zig-cache/
+save.txt
+save.txt.bak
+observations.csv
+*.png
+!docs/screenshots/*.png
