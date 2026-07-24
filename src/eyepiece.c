@@ -4,6 +4,7 @@
 #include "ui.h"
 #include "solarsys.h"
 #include "events.h"
+#include "audio.h"
 #include "rlgl.h"
 #include <math.h>
 #include <stdio.h>
@@ -363,6 +364,69 @@ static int build_quiz(EyepieceState *e, const Dso *d, float ap_mm, float mag,
     return e->quiz_n;
 }
 
+// Picture-in-picture finder (red-dot / Telrad / 9x50 RACI): the missing rung
+// between the chart and the eyepiece. Correct-image, aimed with the mount.
+static void ep_draw_finder(const Catalog *cat, const Config *cfg,
+                           const Mount *mnt, double jd, const SkyState *sky,
+                           int kind) {
+    float fR = 100, fx = 120, fy = 120;
+    float half_deg = kind == 2 ? 2.5f : 6.0f;      // 9x50: 5-deg field
+    float limit = sky_nelm(sky) + (kind == 2 ? 3.2f : 0.0f);
+    EpProj p;
+    astro_sky_frame(jd, cfg->longitude, cfg->latitude, p.n, p.e, p.z);
+    horiz_vec(mnt->aim_az, mnt->aim_alt, p.C);
+    double az = mnt->aim_az * D2R, alt = mnt->aim_alt * D2R;
+    p.R[0] = -sin(az); p.R[1] = cos(az); p.R[2] = 0;
+    p.U[0] = -sin(alt) * cos(az); p.U[1] = -sin(alt) * sin(az); p.U[2] = cos(alt);
+    p.cx = fx; p.cy = fy;
+    p.scale = fR / (half_deg * D2R);
+
+    DrawCircleV((Vector2){ fx, fy }, fR + 3, (Color){ 30, 32, 38, 255 });
+    DrawCircleV((Vector2){ fx, fy }, fR, (Color){ 10, 12, 17, 255 });
+    for (int i = 0; i < cat->nstars; i++) {
+        const Star *s = &cat->stars[i];
+        if (s->mag > limit) break;
+        Vector2 sc;
+        if (!ep_project(&p, s->v, &sc)) continue;
+        float ddx = sc.x - fx, ddy = sc.y - fy;
+        if (ddx * ddx + ddy * ddy > fR * fR) continue;
+        float r = (limit + 0.3f - s->mag) * (kind == 2 ? 0.28f : 0.4f);
+        if (r < 0.6f) r = 0.6f;
+        if (r > 3.2f) r = 3.2f;
+        DrawCircleV(sc, r, (Color){ 225, 228, 236, 240 });
+    }
+    const SolarBody *sol = solarsys_get(jd);
+    for (int i = 0; i < SOLAR_NBODIES; i++) {
+        if (sol[i].mag > limit) continue;
+        Vector2 sc;
+        if (!ep_project(&p, sol[i].v, &sc)) continue;
+        float ddx = sc.x - fx, ddy = sc.y - fy;
+        if (ddx * ddx + ddy * ddy > fR * fR) continue;
+        float r = sol[i].is_moon
+                      ? sol[i].angsize_arcsec * 0.5f * (float)(p.scale / 206265.0)
+                      : 2.6f;
+        if (r < 2) r = 2;
+        DrawCircleV(sc, r, (Color){ 235, 233, 222, 250 });
+    }
+    // reticle
+    if (kind == 0) {
+        DrawCircleV((Vector2){ fx, fy }, 2.5f, (Color){ 255, 70, 60, 230 });
+    } else if (kind == 1) {
+        for (int ring = 0; ring < 3; ring++) {
+            float rr = (ring == 0 ? 0.25f : ring == 1 ? 1.0f : 2.0f) / half_deg * fR;
+            DrawCircleLines((int)fx, (int)fy, rr, (Color){ 255, 70, 60, 200 });
+        }
+    } else {
+        DrawLine((int)fx - (int)fR, (int)fy, (int)fx + (int)fR, (int)fy,
+                 (Color){ 130, 60, 55, 200 });
+        DrawLine((int)fx, (int)fy - (int)fR, (int)fx, (int)fy + (int)fR,
+                 (Color){ 130, 60, 55, 200 });
+    }
+    DrawCircleLines((int)fx, (int)fy, fR, (Color){ 70, 74, 84, 255 });
+    DrawText(kind == 0 ? "red-dot" : kind == 1 ? "Telrad" : "9x50 finder",
+             (int)fx - 24, (int)(fy + fR) + 6, 10, (Color){ 140, 148, 165, 220 });
+}
+
 // Sky background SB -> a plausible eyepiece-field gray.
 static Color bg_color(float sb) {
     float t = (22.5f - sb) / 6.0f; // 22.5 dark .. 16.5 bright
@@ -377,7 +441,7 @@ long eyepiece_frame(EyepieceState *e, const Catalog *cat, const Config *cfg,
                     const SkyState *sky, Mount *mnt, const Loadout *l,
                     Journal *jr, double jd, double sim_dt,
                     unsigned owned_eps, unsigned owned_filters, long rp_spent,
-                    bool goto_available, EyepieceActions *act) {
+                    bool goto_available, unsigned owned_acc, EyepieceActions *act) {
     if (act) {
         act->select_ep = -1; act->select_filter = -1; act->to_chart = false;
         act->sync_clicked = false; act->logged = NULL; act->cycle_scope = 0;
@@ -1010,6 +1074,10 @@ long eyepiece_frame(EyepieceState *e, const Catalog *cat, const Config *cfg,
     if (gaze_in) // gaze marker (averted-vision aid)
         DrawCircleLines((int)mouse.x, (int)mouse.y, 9, (Color){ 120, 60, 60, 90 });
 
+    if (l->scope->fixed_mag <= 0) // finders ride on telescopes only
+        ep_draw_finder(cat, cfg, mnt, jd, sky,
+                       (owned_acc & 32u) ? 2 : (owned_acc & 16u) ? 1 : 0);
+
     // ---- logging + right rail (all clickable) ----
     journal_frame_end(jr);
     long earned = 0;
@@ -1210,6 +1278,7 @@ long eyepiece_frame(EyepieceState *e, const Catalog *cat, const Config *cfg,
     }
     DrawText(TextFormat("aim alt %.0f az %.0f   1x real time", mnt->aim_alt, mnt->aim_az),
              14, H - 22, 10, (Color){ 150, 150, 165, 200 });
+    if (earned > 0) audio_ding();
 
     // ---- detail-spotting quiz (optional log step) ----
     if (e->quiz_open) {

@@ -21,7 +21,8 @@ void chart_init(ChartView *v);
 
 // Pan/zoom + scope control: WASD pushes the tube, right-click sights the
 // red-dot finder at the clicked spot (with cfg->reddot_error_deg scatter).
-void chart_handle_input(ChartView *v, Mount *mnt, const Config *cfg, double jd);
+void chart_handle_input(ChartView *v, Mount *mnt, const Config *cfg, double jd,
+                        unsigned owned_acc);
 
 // Draw the whole chart frame. optics draws the eyepiece-FOV + finder circles
 // at the scope aim (pass NULL to skip).

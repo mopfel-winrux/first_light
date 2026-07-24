@@ -9,6 +9,7 @@
 #include "journal.h"
 #include "eyepiece.h"
 #include "ui.h"
+#include "audio.h"
 #include "solarsys.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -95,6 +96,7 @@ int sandbox_run(Config *cfgp, Catalog *catp) {
     int frame = 0;
 
     while (!WindowShouldClose()) {
+        audio_update(true, mnt.slewing);
         if (shot && ++frame == 30) {
             TakeScreenshot(shot);
             break;
@@ -171,7 +173,7 @@ int sandbox_run(Config *cfgp, Catalog *catp) {
 
         BeginDrawing();
         if (view == VIEW_CHART) {
-            chart_handle_input(&chart, &mnt, &cfg, jd);
+            chart_handle_input(&chart, &mnt, &cfg, jd, ~0u);
             chart_draw(&chart, &cat, &cfg, jd, &mnt, &optics, NULL, NULL, 2);
             ui_frame_start();
             chart_draw_toggles(&chart, (float)GetScreenWidth() - 190,
@@ -187,7 +189,7 @@ int sandbox_run(Config *cfgp, Catalog *catp) {
         } else {
             EyepieceActions act;
             eyepiece_frame(&eps, &cat, &cfg, &sky, &mnt, &gear, &journal, jd,
-                           sim_dt, ~0u, ~0u, 0, true, &act);
+                           sim_dt, ~0u, ~0u, 0, true, ~0u, &act);
             if (act.select_ep >= 0) {
                 ep_i = act.select_ep;
                 gear.ep = &OPTICS_EYEPIECES[ep_i];

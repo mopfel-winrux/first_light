@@ -129,11 +129,62 @@ def messier(path, out):
             n += 1
     print(f"dsos: {n}")
 
+NGC_NAMES = {
+    "NGC869": "Double Cluster (h)", "NGC884": "Double Cluster (chi)",
+    "NGC253": "Sculptor Galaxy", "NGC457": "ET Cluster", "NGC7789": "Caroline's Rose",
+    "NGC7009": "Saturn Nebula", "NGC7662": "Blue Snowball", "NGC2392": "Clown Face",
+    "NGC6543": "Cat's Eye", "NGC4565": "Needle Galaxy", "NGC6826": "Blinking Planetary",
+    "NGC6960": "Veil (west)", "NGC6992": "Veil (east)", "NGC891": "Silver Sliver",
+    "NGC2244": "Rosette Cluster", "NGC663": "Letter S Cluster", "NGC6633": "",
+    "IC4665": "Summer Beehive", "NGC752": "", "NGC6940": "", "NGC5907": "Splinter",
+    "NGC6946": "Fireworks Galaxy", "NGC6939": "", "NGC1502": "", "NGC1528": "",
+}
+
+def ngc(path, dso_csv, lat=34.7, count=110):
+    """Append the brightest non-Messier NGC/IC showpieces visible from lat."""
+    import json as _json
+    d = _json.load(open(path))["features"]
+    have = set()
+    rows_out = []
+    for r in csv.DictReader(open(dso_csv)):
+        have.add(r["desig"].replace(" ", ""))
+    def mg(x):
+        try: return float(x["properties"].get("mag"))
+        except (TypeError, ValueError): return 99
+    cands = []
+    for x in d:
+        i = str(x["id"]).replace(" ", "")
+        if not (i.startswith("NGC") or i.startswith("IC")): continue
+        if i in have or mg(x) >= 99: continue
+        ra, dec = x["geometry"]["coordinates"]
+        if dec < lat - 90 + 18: continue  # never rises usefully
+        cands.append((mg(x), i, x))
+    cands.sort(key=lambda t: t[0])
+    n = 0
+    with open(dso_csv, "a", newline="") as o:
+        w = csv.writer(o)
+        for mag, i, x in cands:
+            if n >= count: break
+            p = x["properties"]
+            ra, dec = x["geometry"]["coordinates"]
+            dim = str(p.get("dim", "") or "4")
+            parts = dim.lower().replace("x", " ").split()
+            try: maj = float(parts[0])
+            except (ValueError, IndexError): maj = 4.0
+            try: mnr = float(parts[1]) if len(parts) > 1 else maj
+            except ValueError: mnr = maj
+            t = DSO_TYPE.get(str(p.get("type", "")).lower(), "GAL")
+            w.writerow([i, i, NGC_NAMES.get(i, ""), t, mag,
+                        f"{ra_norm(ra):.4f}", f"{dec:.4f}", maj, mnr])
+            n += 1
+    print(f"ngc showpieces appended: {n}")
+
 os.makedirs(OUT, exist_ok=True)
 hyg(os.path.join(SRC, "hyg.csv"), os.path.join(OUT, "stars.csv"))
 conlines(os.path.join(SRC, "conlines.json"), os.path.join(OUT, "constellation_lines.csv"))
 connames(os.path.join(SRC, "connames.json"), os.path.join(OUT, "constellation_names.csv"))
 messier(os.path.join(SRC, "messier.json"), os.path.join(OUT, "dso.csv"))
+ngc(os.path.join(SRC, "ngc14.json"), os.path.join(OUT, "dso.csv"))
 
 # Sanity checks against well-known values; hard-fail so bad column math can't ship.
 import math

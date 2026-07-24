@@ -42,6 +42,6 @@ long eyepiece_frame(EyepieceState *e, const Catalog *cat, const Config *cfg,
                     const SkyState *sky, Mount *mnt, const Loadout *l,
                     Journal *jr, double jd, double sim_dt,
                     unsigned owned_eps, unsigned owned_filters, long rp_spent,
-                    bool goto_available, EyepieceActions *act);
+                    bool goto_available, unsigned owned_acc, EyepieceActions *act);
 
 #endif

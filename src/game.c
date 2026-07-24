@@ -15,6 +15,7 @@
 #include "ui.h"
 #include "solarsys.h"
 #include "events.h"
+#include "audio.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <math.h>
@@ -22,6 +23,7 @@
 #include <time.h>
 
 #define GAME_TITLE "FIRST LIGHT"
+#define GAME_VERSION "demo 0.9"
 
 typedef enum { SCR_MENU, SCR_NEWGAME, SCR_SETTINGS, SCR_CALENDAR, SCR_ALIGN,
                SCR_SESSION, SCR_SHOP, SCR_JOURNAL, SCR_TRACE } Screen;
@@ -58,7 +60,9 @@ static const ShopItem SHOP[] = {
     { IT_ACC, 0, 600,     "polar scope: see exactly where the pole is" },
     { IT_ACC, 1, 2500,    "club membership: the big scopes + dark-site nights" },
     { IT_ACC, 2, 300,     "pocket atlas: bright Messiers appear on your chart" },
-    { IT_ACC, 3, 800,     "full atlas: every Messier on the chart" },
+    { IT_ACC, 3, 800,     "full atlas: every deep-sky object on the chart" },
+    { IT_ACC, 4, 250,     "Telrad: bullseye rings make aiming twice as accurate" },
+    { IT_ACC, 5, 500,     "9x50 finder: a magnified wide-field view for star hopping" },
 };
 #define NSHOP ((int)(sizeof SHOP / sizeof *SHOP))
 
@@ -84,7 +88,9 @@ static const char *item_name(const ShopItem *it) {
         case IT_ACC:
             return it->index == 0 ? "polar scope"
                  : it->index == 1 ? "club membership"
-                 : it->index == 2 ? "pocket atlas" : "full atlas";
+                 : it->index == 2 ? "pocket atlas"
+                 : it->index == 3 ? "full atlas"
+                 : it->index == 4 ? "Telrad" : "9x50 finder";
     }
     return "?";
 }
@@ -374,6 +380,44 @@ static void activate_save(Config *cfg, const Catalog *cat, Save *sv, Journal *jr
     events_init(sv->world_seed);
 }
 
+// First Steps: a derived onboarding checklist — no save data needed, every
+// step is inferred from what the player has actually done.
+static int first_steps(const Catalog *cat, const Save *sv, const Journal *jr,
+                       const char **label) {
+    static const char *STEPS[7] = {
+        "Click a ? on the chart and trace your first constellation",
+        "Center something in your view and log it (dwell ring -> Log)",
+        "Trace constellations to afford the 7x50 binoculars (150 RP)",
+        "Log three different objects",
+        "Sweep the Moon and log a mare",
+        "Save up for your first telescope (600 RP)",
+        "Split a double star (try Albireo or Mizar at high power)",
+    };
+    bool done[7];
+    done[0] = sv->learned[0] != 0;
+    done[1] = jr->nlogged > 0;
+    done[2] = (sv->owned_scopes & ((1u << 10) | (1u << 11))) != 0 ||
+              (sv->owned_scopes & 0x7Fu) != 0;
+    done[3] = jr->nlogged >= 3;
+    done[4] = false;
+    int nlun;
+    const LunarFeature *lf = solarsys_features(&nlun);
+    const Dso *lund = solarsys_feature_dsos();
+    for (int i = 0; i < nlun; i++)
+        if (lf[i].type == LF_MARE && journal_ever_logged(jr, lund[i].id))
+            done[4] = true;
+    done[5] = (sv->owned_scopes & 0x7Fu) != 0;
+    done[6] = false;
+    for (int i = 0; i < cat->ndbls; i++)
+        if (journal_ever_logged(jr, cat->dbl_dsos[i].id)) done[6] = true;
+    for (int i = 0; i < 7; i++)
+        if (!done[i]) {
+            *label = STEPS[i];
+            return i;
+        }
+    return -1;
+}
+
 // Polaris (HYG): the alignment mini-game's guide star.
 #define POLARIS_RA 37.95
 #define POLARIS_OFF 0.74   // degrees from the true pole
@@ -445,7 +489,7 @@ int game_run(Config *cfg, Catalog *cat) {
     menu_sky.hide_hud = true;
     menu_sky.show_dsos = false;
     menu_sky.show_labels = false;
-    int sel = 0, shop_sel = 0, journal_sel = 0, shop_tab = 0;
+    int sel = 0, shop_sel = 0, journal_sel = 0, shop_tab = 0, jtab = 0;
     bool skip_confirm = false;
     bool in_eyepiece = false;
     double jd = 0, night_end = 0;
@@ -502,6 +546,7 @@ int game_run(Config *cfg, Catalog *cat) {
             TakeScreenshot(shot);
             break;
         }
+        audio_update(screen == SCR_SESSION, screen == SCR_SESSION && mnt.slewing);
         long rp_avail = journal.rp - sv.rp_spent;
 
         if (screen == SCR_MENU) {
@@ -562,6 +607,9 @@ int game_run(Config *cfg, Catalog *cat) {
                                 sv.site, sv.lat, sv.lon,
                                 sv.bortle > 0 ? sv.bortle : cfg->home_bortle),
                      12, GetScreenHeight() - 24, 10, (Color){ 130, 140, 160, 200 });
+            DrawText(GAME_VERSION,
+                     GetScreenWidth() - MeasureText(GAME_VERSION, 10) - 12,
+                     GetScreenHeight() - 24, 10, (Color){ 130, 140, 160, 200 });
             EndDrawing();
 
         } else if (screen == SCR_NEWGAME) {
@@ -714,6 +762,12 @@ int game_run(Config *cfg, Catalog *cat) {
             SROW("dark-site Bortle", TextFormat("%d", cfg->darksite_bortle),
                  { if (cfg->darksite_bortle > 1) cfg->darksite_bortle--; },
                  { if (cfg->darksite_bortle < 5) cfg->darksite_bortle++; });
+            SROW("sound volume", TextFormat("%.0f%%", cfg->sound_volume * 100),
+                 { if (cfg->sound_volume > 0.05) cfg->sound_volume -= 0.1;
+                   else cfg->sound_volume = 0;
+                   audio_set_volume((float)cfg->sound_volume); },
+                 { if (cfg->sound_volume < 1) cfg->sound_volume += 0.1;
+                   audio_set_volume((float)cfg->sound_volume); });
             #undef SROW
             if (ch3) {
                 config_save(cfg, "settings.cfg");
@@ -852,6 +906,16 @@ int game_run(Config *cfg, Catalog *cat) {
             if (ui_button((Rectangle){ (float)(px + 12), 342, 242, 30 }, "Save & menu"))
                 do_quit = true;
 
+            {
+                const char *step;
+                int sn = first_steps(cat, &sv, &journal, &step);
+                if (sn >= 0) {
+                    DrawText(TextFormat("FIRST STEPS %d/7", sn + 1), px + 12, 424, 10,
+                             (Color){ 235, 210, 140, 255 });
+                    DrawText(step, 24, GetScreenHeight() - 58, 12,
+                             (Color){ 235, 210, 140, 255 });
+                }
+            }
             if (skip_confirm) {
                 DrawText(TextFormat("Skip %d night%s? They can't be revisited.",
                                     sel, sel == 1 ? "" : "s"),
@@ -1061,11 +1125,21 @@ int game_run(Config *cfg, Catalog *cat) {
             double moon_alt, moon_az;
             astro_altaz_from_j2000(jd, cfg->longitude, cfg->latitude,
                                    sol0[0].ra, sol0[0].dec, &moon_alt, &moon_az);
+            float cloud_now = weather_cloud_at(&wx, sv.today, sv.world_seed, jd);
+            static float cloud_prev = 0;
+            if (cloud_prev <= 0.5f && cloud_now > 0.5f) {
+                snprintf(toast, sizeof toast, "Clouds rolling in...");
+                toast_t = 5;
+            } else if (cloud_prev > 0.5f && cloud_now <= 0.5f && cloud_prev > 0) {
+                snprintf(toast, sizeof toast, "Clearing up - back to it!");
+                toast_t = 5;
+            }
+            cloud_prev = cloud_now;
             SkyState sky = {
                 .sun_alt_deg = sun_alt,
                 .bortle = session_bortle,
                 .seeing_arcsec = wx.seeing_arcsec,
-                .transparency = wx.transparency * (1.0f - wx.cloud * 0.6f),
+                .transparency = wx.transparency * (1.0f - cloud_now * 0.6f),
                 .dso_vis_offset = (float)cfg->dso_vis_offset,
                 .moon_alt_deg = (float)moon_alt,
                 .moon_illum = sol0[0].illum,
@@ -1079,7 +1153,7 @@ int game_run(Config *cfg, Catalog *cat) {
                 EyepieceActions act;
                 eyepiece_frame(&eps, cat, cfg, &sky, &mnt, &gear, &journal, jd,
                                sim_dt, sv.owned_eps, sv.owned_filters,
-                               sv.rp_spent, sv.mount_level >= 3, &act);
+                               sv.rp_spent, sv.mount_level >= 3, sv.owned_acc, &act);
                 if (act.select_ep >= 0) {
                     ep_i = act.select_ep;
                     gear.ep = &OPTICS_EYEPIECES[ep_i];
@@ -1100,7 +1174,7 @@ int game_run(Config *cfg, Catalog *cat) {
                 }
                 (void)act.logged; // constellations are learned by tracing them
             } else {
-                chart_handle_input(&chart, &mnt, cfg, jd);
+                chart_handle_input(&chart, &mnt, cfg, jd, sv.owned_acc);
                 int atlas = (sv.owned_acc & 8u) ? 2 : (sv.owned_acc & 4u) ? 1 : 0;
                 chart_draw(&chart, cat, cfg, jd, &mnt, &optics, con_learned,
                            &journal, atlas);
@@ -1311,7 +1385,14 @@ int game_run(Config *cfg, Catalog *cat) {
                 }
                 DrawText("right-click chart: aim red-dot finder  |  drag/wheel: pan/zoom",
                          12, (int)by - 16, 10, (Color){ 140, 148, 165, 200 });
-                DrawText(TextFormat("RP %ld   cloud %d%%", rp_avail, (int)(wx.cloud * 100)),
+                {
+                    const char *step;
+                    int sn = first_steps(cat, &sv, &journal, &step);
+                    if (sn >= 0)
+                        DrawText(TextFormat("FIRST STEPS %d/7: %s", sn + 1, step),
+                                 12, (int)by - 34, 12, (Color){ 235, 210, 140, 255 });
+                }
+                DrawText(TextFormat("RP %ld   cloud %d%%", rp_avail, (int)(cloud_now * 100)),
                          GetScreenWidth() - 200, 40, 14, (Color){ 235, 210, 140, 255 });
                 if (session_scopes != sv.owned_scopes)
                     DrawText("CLUB DOMES OPEN - big scopes in the switcher",
@@ -1377,9 +1458,9 @@ int game_run(Config *cfg, Catalog *cat) {
                 DrawText(toast, (GetScreenWidth() - MeasureText(toast, 16)) / 2, 70,
                          16, (Color){ 235, 210, 140, 255 });
             }
-            if (wx.cloud > 0.15f)
+            if (cloud_now > 0.15f)
                 DrawRectangle(0, 0, GetScreenWidth(), GetScreenHeight(),
-                              (Color){ 120, 124, 132, (unsigned char)(wx.cloud * wx.cloud * 150) });
+                              (Color){ 120, 124, 132, (unsigned char)(cloud_now * cloud_now * 150) });
             EndDrawing();
 
             if (over) {
@@ -1631,28 +1712,54 @@ int game_run(Config *cfg, Catalog *cat) {
             ClearBackground((Color){ 14, 16, 22, 255 });
             DrawText("OBSERVING JOURNAL", 24, 20, 20, RAYWHITE);
 
+            // collections: first 110 dsos are Messier, the rest NGC/IC
+            static const char *JTABS[5] = { "Messier", "NGC", "Moon", "Doubles",
+                                            "Solar system" };
+            int nlun = 0;
+            const Dso *lund = solarsys_feature_dsos();
+            solarsys_features(&nlun);
+            const Dso *sold = solarsys_dsos(now);
+            const Dso *coll[5] = { cat->dsos, cat->dsos + 110, lund,
+                                   cat->dbl_dsos, sold };
+            int ncoll[5] = { cat->ndsos < 110 ? cat->ndsos : 110,
+                             cat->ndsos > 110 ? cat->ndsos - 110 : 0,
+                             nlun, cat->ndbls, SOLAR_NBODIES };
+            for (int t = 0; t < 5; t++) {
+                int got2 = 0;
+                for (int i = 0; i < ncoll[t]; i++)
+                    if (journal_ever_logged(&journal, coll[t][i].id)) got2++;
+                if (ui_button((Rectangle){ (float)(24 + t * 122), 52, 114, 26 },
+                              TextFormat(t == jtab ? "[%s %d/%d]" : "%s %d/%d",
+                                         JTABS[t], got2, ncoll[t]))) {
+                    jtab = t;
+                    journal_sel = 0;
+                }
+            }
+            const Dso *wall = coll[jtab];
+            int nwall = ncoll[jtab];
+            if (journal_sel >= nwall) journal_sel = 0;
             int mdone = 0;
-            for (int i = 0; i < cat->ndsos; i++)
-                if (journal_ever_logged(&journal, cat->dsos[i].id)) mdone++;
-            DrawText(TextFormat("Messier catalog: %d / %d", mdone, cat->ndsos),
-                     24, 56, 14, RAYWHITE);
-            DrawRectangle(24, 76, 400, 10, (Color){ 40, 44, 52, 255 });
-            DrawRectangle(24, 76, (int)(400.0f * mdone / (cat->ndsos ? cat->ndsos : 1)),
-                          10, (Color){ 110, 170, 110, 255 });
+            for (int i = 0; i < nwall; i++)
+                if (journal_ever_logged(&journal, wall[i].id)) mdone++;
+            DrawRectangle(24, 86, 400, 8, (Color){ 40, 44, 52, 255 });
+            DrawRectangle(24, 86, (int)(400.0f * mdone / (nwall ? nwall : 1)),
+                          8, (Color){ 110, 170, 110, 255 });
 
-            // the catalog wall: every Messier, lit when logged, click to inspect
-            for (int i = 0; i < cat->ndsos; i++) {
-                int col = i % 11, row = i / 11;
-                int tx2 = 24 + col * 56, ty2 = 104 + row * 18;
-                bool got = journal_ever_logged(&journal, cat->dsos[i].id);
-                Rectangle rr2 = { (float)tx2 - 3, (float)ty2 - 3, 52, 17 };
+            // the wall: click to inspect
+            int cols = jtab < 2 ? 11 : 4;
+            int cw2 = jtab < 2 ? 56 : 158;
+            for (int i = 0; i < nwall; i++) {
+                int col = i % cols, row = i / cols;
+                int tx2 = 24 + col * cw2, ty2 = 104 + row * 18;
+                bool got = journal_ever_logged(&journal, wall[i].id);
+                Rectangle rr2 = { (float)tx2 - 3, (float)ty2 - 3, (float)cw2 - 4, 17 };
                 bool hov = CheckCollisionPointRec(GetMousePosition(), rr2);
                 if (i == journal_sel)
                     DrawRectangleRec(rr2, (Color){ 44, 40, 52, 255 });
                 else if (hov)
                     DrawRectangleRec(rr2, (Color){ 32, 36, 48, 255 });
                 if (hov && IsMouseButtonReleased(MOUSE_BUTTON_LEFT)) journal_sel = i;
-                DrawText(cat->dsos[i].id, tx2, ty2, 10,
+                DrawText(wall[i].id, tx2, ty2, 10,
                          got ? (Color){ 130, 190, 130, 255 } : (Color){ 90, 96, 112, 255 });
             }
 
@@ -1663,18 +1770,24 @@ int game_run(Config *cfg, Catalog *cat) {
                      jx, 56, 14, RAYWHITE);
 
             // ---- selected object detail ----
-            if (journal_sel >= 0 && journal_sel < cat->ndsos) {
-                const Dso *d = &cat->dsos[journal_sel];
+            if (journal_sel >= 0 && journal_sel < nwall) {
+                const Dso *d = &wall[journal_sel];
+                bool skybound = strcmp(d->type, "LUN") && strcmp(d->type, "SOL");
                 DrawRectangleLines(jx - 8, 82, 520, 168, (Color){ 60, 66, 80, 255 });
-                int ci = nearest_con(cat, d);
+                int ci = skybound ? nearest_con(cat, d) : -1;
                 Color hd = RAYWHITE, tx3 = { 170, 178, 195, 255 };
                 DrawText(TextFormat("%s%s%s", d->id, d->common[0] ? " - " : "",
                                     d->common), jx + 4, 92, 16, hd);
-                DrawText(TextFormat("%s in %s%s", dso_type_name(d->type),
-                                    ci >= 0 ? cat->cons[ci].name : "?",
-                                    ci >= 0 && ci < 128 && !con_learned[ci]
-                                        ? " (not yet traced)" : ""),
-                         jx + 4, 114, 12, tx3);
+                if (skybound)
+                    DrawText(TextFormat("%s in %s%s", dso_type_name(d->type),
+                                        ci >= 0 ? cat->cons[ci].name : "?",
+                                        ci >= 0 && ci < 128 && !con_learned[ci]
+                                            ? " (not yet traced)" : ""),
+                             jx + 4, 114, 12, tx3);
+                else
+                    DrawText(!strcmp(d->type, "LUN") ? "lunar surface feature"
+                                                     : "solar system body",
+                             jx + 4, 114, 12, tx3);
                 double rah = d->ra / 15.0;
                 int rh = (int)rah;
                 double rm = (rah - rh) * 60.0;
@@ -1717,6 +1830,7 @@ int game_run(Config *cfg, Catalog *cat) {
                                     : (Color){ 150, 120, 90, 255 });
 
                 // is it observable this evening? (22:00 local on the current day)
+                if (!skybound) goto detail_done;
                 double eve = sv.today + 0.17 + 10.0 / 24.0;
                 double alt2, az2;
                 astro_altaz_from_j2000(eve, cfg->longitude, cfg->latitude,
@@ -1748,6 +1862,7 @@ int game_run(Config *cfg, Catalog *cat) {
                 draw_finder_map(cat, d, ci,
                                 (Rectangle){ (float)(jx - 8), 258, 520,
                                              (float)GetScreenHeight() - 258 - 60 });
+                detail_done:;
             }
 
             int ry2 = 320;

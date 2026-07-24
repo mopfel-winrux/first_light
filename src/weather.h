@@ -18,4 +18,9 @@ Weather weather_for_night(long night, unsigned world_seed);
 Weather weather_forecast(long night, long today, unsigned world_seed,
                          float *confidence);
 
+// Effective cloud cover at a moment within the night: middling nights can
+// have a front cross for an hour or three.
+float weather_cloud_at(const Weather *w, long night, unsigned world_seed,
+                       double jd);
+
 #endif

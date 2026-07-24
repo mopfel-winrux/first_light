@@ -1,4 +1,5 @@
 #include "ui.h"
+#include "audio.h"
 
 static bool g_over_ui = false;
 
@@ -24,7 +25,9 @@ bool ui_button(Rectangle r, const char *label) {
     DrawText(label, (int)(r.x + (r.width - tw) / 2),
              (int)(r.y + (r.height - fs) / 2), fs,
              h ? RAYWHITE : (Color){ 200, 206, 220, 255 });
-    return h && IsMouseButtonReleased(MOUSE_BUTTON_LEFT);
+    bool clicked = h && IsMouseButtonReleased(MOUSE_BUTTON_LEFT);
+    if (clicked) audio_click();
+    return clicked;
 }
 
 bool ui_button_held(Rectangle r, const char *label) {

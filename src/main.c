@@ -2,6 +2,7 @@
 #include "config.h"
 #include "catalog.h"
 #include "solarsys.h"
+#include "audio.h"
 #include <stdio.h>
 
 int sandbox_run(Config *cfg, Catalog *cat);
@@ -39,6 +40,21 @@ int main(void) {
 #endif
     SetTargetFPS(60);
     SetExitKey(KEY_NULL);
+    { // window icon: a little diffraction-spiked star, generated
+        Image ico = GenImageColor(32, 32, (Color){ 8, 10, 18, 255 });
+        for (int i = 0; i < 32; i++) {
+            int d = i > 16 ? i - 16 : 16 - i;
+            unsigned char a = d < 14 ? (unsigned char)(235 - d * 16) : 0;
+            ImageDrawPixel(&ico, i, 16, (Color){ 255, 255, 250, a });
+            ImageDrawPixel(&ico, 16, i, (Color){ 255, 255, 250, a });
+        }
+        ImageDrawCircle(&ico, 16, 16, 3, (Color){ 255, 255, 250, 255 });
+        ImageDrawPixel(&ico, 24, 8, (Color){ 200, 210, 235, 255 });
+        ImageDrawPixel(&ico, 7, 22, (Color){ 235, 220, 190, 255 });
+        SetWindowIcon(ico);
+        UnloadImage(ico);
+    }
+    audio_init((float)cfg.sound_volume);
 
 #ifdef STARGAZER_SANDBOX
     int rc = sandbox_run(&cfg, &cat);
@@ -47,6 +63,7 @@ int main(void) {
 #endif
 
     catalog_free(&cat);
+    audio_shutdown();
     CloseWindow();
     return rc;
 }

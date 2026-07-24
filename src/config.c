@@ -20,6 +20,7 @@ void config_defaults(Config *c) {
     c->log_dwell_seconds = 20.0;
     c->dso_vis_offset = 0.3;
     c->averted_gain_mag = 0.6;
+    c->sound_volume = 0.7;
 }
 
 static char *trim(char *s) {
@@ -55,6 +56,7 @@ bool config_load(Config *c, const char *path) {
         else if (!strcmp(key, "log_dwell_seconds")) c->log_dwell_seconds = atof(val);
         else if (!strcmp(key, "dso_vis_offset")) c->dso_vis_offset = atof(val);
         else if (!strcmp(key, "averted_gain_mag")) c->averted_gain_mag = atof(val);
+        else if (!strcmp(key, "sound_volume")) c->sound_volume = atof(val);
         else if (!strcmp(key, "start_date")) {
             // ISO "YYYY-MM-DD HH:MM" interpreted as UTC
             int y, mo, d, h = 0, mi = 0;
@@ -86,7 +88,7 @@ void config_save(const Config *c, const char *path) {
                     "darksite_bortle", "time_scale_chart", "time_scale_eyepiece",
                     "window_w", "window_h", "seeing_arcsec", "reddot_error_deg",
                     "realistic_orientation", "log_dwell_seconds", "dso_vis_offset",
-                    "averted_gain_mag" };
+                    "averted_gain_mag", "sound_volume" };
                 for (unsigned i = 0; i < sizeof keys / sizeof *keys; i++)
                     if (!strcmp(k, keys[i])) known = true;
             }
@@ -107,5 +109,6 @@ void config_save(const Config *c, const char *path) {
         c->time_scale_chart, c->time_scale_eyepiece, c->window_w, c->window_h,
         c->seeing_arcsec, c->reddot_error_deg, c->realistic_orientation ? 1 : 0,
         c->log_dwell_seconds, c->dso_vis_offset, c->averted_gain_mag);
+    fprintf(f, "sound_volume = %g\n", c->sound_volume);
     fclose(f);
 }

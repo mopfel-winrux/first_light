@@ -119,7 +119,8 @@ static void unproject(const Proj *p, Vector2 s, double *az, double *alt) {
     *az = fmod(atan2(P[1], P[0]) / D2R + 360.0, 360.0);
 }
 
-void chart_handle_input(ChartView *v, Mount *mnt, const Config *cfg, double jd) {
+void chart_handle_input(ChartView *v, Mount *mnt, const Config *cfg, double jd,
+                        unsigned owned_acc) {
     // push the tube (coarse, like grabbing the scope)
     double push = 25.0 * GetFrameTime();
     if (IsKeyDown(KEY_A)) mount_nudge(mnt, -push, 0);
@@ -132,7 +133,8 @@ void chart_handle_input(ChartView *v, Mount *mnt, const Config *cfg, double jd) 
         double az, alt;
         unproject(&p, GetMousePosition(), &az, &alt);
         if (alt > -5.0)
-            mount_reddot_point(mnt, az, alt, cfg->reddot_error_deg,
+            mount_reddot_point(mnt, az, alt,
+                               cfg->reddot_error_deg * ((owned_acc & 16u) ? 0.5 : 1.0),
                                (unsigned)(jd * 86400.0));
     }
 

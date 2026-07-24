@@ -40,6 +40,7 @@ pub fn build(b: *std.Build) void {
         "src/ui.c",
         "src/solarsys.c",
         "src/events.c",
+        "src/audio.c",
     };
     const cflags_sandbox = cflags ++ [_][]const u8{"-DSTARGAZER_SANDBOX"};
 
@@ -61,6 +62,8 @@ pub fn build(b: *std.Build) void {
     b.getInstallStep().dependOn(&install_data.step);
     const install_cfg = b.addInstallFile(b.path("settings.cfg"), "first-light/settings.cfg");
     b.getInstallStep().dependOn(&install_cfg.step);
+    const install_guide = b.addInstallFile(b.path("docs/PLAYING.md"), "first-light/PLAYING.md");
+    b.getInstallStep().dependOn(&install_guide.step);
 
     const run_cmd = b.addRunArtifact(exe);
     run_cmd.setCwd(b.path("."));

@@ -20,6 +20,7 @@ typedef struct {
     double log_dwell_seconds;   // sim-seconds on target before logging allowed
     double dso_vis_offset;      // DSO detection threshold fudge (lower = harder)
     double averted_gain_mag;    // peak averted-vision gain (smooth curve)
+    double sound_volume;        // 0..1 master volume
 } Config;
 
 void config_defaults(Config *c);
