@@ -27,8 +27,8 @@ Two executables ship side by side:
   scope with `t`, any mount with `m`, jump time freely, env smoke hooks). The
   feature-testing playground; `zig build run-sandbox` launches it.
 
-Note: `zig build` refreshes `zig-out/first-light/settings.cfg` from the repo copy, so
-make persistent tuning edits to the repo's `settings.cfg`, not the installed one.
+`settings.cfg` is generated next to the executable on first run (it is not
+tracked in the repo) — edit it there, or via the in-game Settings screen.
 
 raylib is vendored in `vendor/raylib` and compiled in — nothing to install.
 On Linux the X11 headers are vendored too (`vendor/x11-headers`); the actual

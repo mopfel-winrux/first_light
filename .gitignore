@@ -6,3 +6,4 @@ save*.txt.bak
 observations*.csv
 *.png
 !docs/screenshots/*.png
+settings.cfg

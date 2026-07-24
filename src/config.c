@@ -98,6 +98,12 @@ void config_save(const Config *c, const char *path) {
     }
     f = fopen(path, "w");
     if (!f) return;
+    if (nkeep == 0)
+        fputs("# First Light settings - every balance knob lives here.\n"
+              "# Reload in-game with F5; the Settings screen edits this file.\n"
+              "# Per-save observers override latitude/longitude/home_bortle.\n"
+              "# Optional: start_date = YYYY-MM-DD HH:MM (UTC) for testing.\n\n",
+              f);
     for (int i = 0; i < nkeep; i++) fputs(keep[i], f);
     fprintf(f,
         "latitude = %.4f\nlongitude = %.4f\nhome_bortle = %d\n"

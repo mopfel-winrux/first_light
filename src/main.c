@@ -19,7 +19,8 @@ int main(void) {
 
     Config cfg;
     config_defaults(&cfg);
-    config_load(&cfg, "settings.cfg");
+    if (!config_load(&cfg, "settings.cfg"))
+        config_save(&cfg, "settings.cfg"); // materialize the knobs on first run
 
     Catalog cat;
     if (!catalog_load(&cat, "data")) {
