@@ -1274,6 +1274,7 @@ int game_run(Config *cfg, Catalog *cat) {
                 // ---- tonight's plan: your picked targets, live ----
                 if (sv.targets[0]) {
                     static char plan_hl[16] = "";
+                    static double plan_hl_at = -100;
                     char tmp2[256];
                     snprintf(tmp2, sizeof tmp2, "%s", sv.targets);
                     int prow = 0;
@@ -1297,18 +1298,23 @@ int game_run(Config *cfg, Catalog *cat) {
                                    talt > 0 ? TextFormat("%.0f deg", talt) : "set",
                                    !strcmp(plan_hl, td->id), rc)) {
                             snprintf(plan_hl, sizeof plan_hl, "%s", td->id);
+                            plan_hl_at = GetTime();
                             if (talt > 0) { // center the chart on it
                                 chart.center_az = taz;
                                 chart.center_alt = talt;
                             }
                         }
-                        // pulsing locator ring on the chart
-                        if (!strcmp(plan_hl, td->id)) {
+                        // locator ring: pulses for a few seconds, then fades
+                        double hl_age = GetTime() - plan_hl_at;
+                        if (!strcmp(plan_hl, td->id) && hl_age < 8.0) {
                             Vector2 ts2;
                             if (chart_project(&chart, cfg, jd, td->v, &ts2)) {
                                 float pulse = 10 + 4 * sinf((float)GetTime() * 4);
+                                float fade = hl_age < 6.0 ? 1.0f
+                                           : (float)(1.0 - (hl_age - 6.0) / 2.0);
                                 DrawCircleLines((int)ts2.x, (int)ts2.y, pulse,
-                                                (Color){ 235, 210, 140, 230 });
+                                                (Color){ 235, 210, 140,
+                                                         (unsigned char)(230 * fade) });
                             }
                         }
                         prow++;
