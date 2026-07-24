@@ -57,7 +57,7 @@ jobs:
       - name: Build macOS x86_64 (ReleaseFast)
         run: |
           rm -rf zig-out
-          zig build -Dtarget=x86_64-macos -Doptimize=ReleaseFast
+          zig build -Dtarget=x86_64-macos -Doptimize=ReleaseFast --sysroot "$(xcrun --show-sdk-path)"
           cd zig-out
           tar czf ../first-light-${{ github.ref_name }}-macos-x86_64.tar.gz first-light
           cd ..
