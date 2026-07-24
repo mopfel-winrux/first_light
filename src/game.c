@@ -708,7 +708,8 @@ int game_run(Config *cfg, Catalog *cat) {
             ClearBackground((Color){ 14, 16, 22, 255 });
             int y0, mo0, d0, hh, mi, ss;
             astro_jd_to_civil(sv.today + 0.17, &y0, &mo0, &d0, &hh, &mi, &ss);
-            DrawText(TextFormat("STARGAZER - Gayle H. Riggsbee Observatory      %04d-%02d-%02d      RP %ld",
+            DrawText(TextFormat("FIRST LIGHT - %s      %04d-%02d-%02d      RP %ld",
+                                sv.site[0] ? sv.site : "observer",
                                 y0, mo0, d0, rp_avail), 24, 20, 20, RAYWHITE);
             DrawText("click a night to plan it", 24, 46, 12, (Color){ 140, 150, 170, 255 });
 
