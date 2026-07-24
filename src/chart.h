@@ -14,7 +14,6 @@ typedef struct {
     double scale;                  // pixels per radian (stereographic)
     bool show_conlines, show_labels, show_dsos;
     bool hide_hud;                 // menu backdrop: skip the info bar
-    bool dragging;
 } ChartView;
 
 void chart_init(ChartView *v);
@@ -43,8 +42,5 @@ void chart_draw_toggles(ChartView *v, float x, float y);
 bool chart_project(const ChartView *v, const Config *cfg, double jd,
                    const float vec[3], Vector2 *out);
 
-// Inverse: screen point -> J2000 unit vector (false below the horizon).
-bool chart_screen_to_j2000(const ChartView *v, const Config *cfg, double jd,
-                           Vector2 screen, float out[3]);
 
 #endif

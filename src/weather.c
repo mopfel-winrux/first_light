@@ -1,11 +1,6 @@
 #include "weather.h"
 #include <math.h>
-
-static unsigned hash2(unsigned a, unsigned b) {
-    unsigned h = a * 2654435761u ^ (b + 0x9e3779b9u + (a << 6) + (a >> 2));
-    h ^= h >> 16; h *= 0x7feb352du; h ^= h >> 15; h *= 0x846ca68bu; h ^= h >> 16;
-    return h;
-}
+#include "util.h"
 
 static float u01(unsigned h) { return (h >> 8 & 0xFFFFFF) / 16777216.0f; }
 
@@ -14,8 +9,8 @@ Weather weather_for_night(long night, unsigned world_seed) {
     float doy = (float)fmod((double)night - 2451545.0 + 1.0, 365.25);
     float summer = sinf((doy - 81.0f) / 365.25f * 6.28318f); // +1 mid-July-ish
 
-    unsigned h = hash2((unsigned)night, world_seed);
-    float u1 = u01(h), u2 = u01(hash2(h, 3)), u3 = u01(hash2(h, 7));
+    unsigned h = fl_hash2((unsigned)night, world_seed);
+    float u1 = u01(h), u2 = u01(fl_hash2(h, 3)), u3 = u01(fl_hash2(h, 7));
 
     Weather w;
     // Carolinas: cloudier winters, humid but often clear summer nights.
@@ -56,7 +51,7 @@ Weather weather_forecast(long night, long today, unsigned world_seed,
 float weather_cloud_at(const Weather *w, long night, unsigned world_seed,
                        double jd) {
     if (w->cloud < 0.12f || w->cloud > 0.88f) return w->cloud; // fixed nights
-    unsigned h = hash2((unsigned)night, world_seed ^ 0xF07u);
+    unsigned h = fl_hash2((unsigned)night, world_seed ^ 0xF07u);
     if ((h & 0xFF) > 150) return w->cloud; // most nights hold steady
     double start = night + 0.24 + (h >> 8 & 0xFF) / 255.0 * 0.45;
     double dur = (1.0 + (h >> 16 & 0xFF) / 255.0 * 2.0) / 24.0;

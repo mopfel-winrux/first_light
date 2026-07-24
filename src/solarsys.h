@@ -39,7 +39,7 @@ float solarsys_saturn_ring_tilt(double jd);
 typedef enum { LF_MARE, LF_CRATER, LF_MTN, LF_RILLE, LF_RAY } LunarFeatType;
 
 typedef struct {
-    char name[16];
+    char name[24];
     LunarFeatType type;
     float lat, lon;      // selenographic degrees (+lon = lunar east/Crisium)
     float size_km;

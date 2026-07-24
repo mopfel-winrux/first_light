@@ -20,7 +20,7 @@ typedef struct {
     bool quiz_real[5], quiz_pick[5];
 } EyepieceState;
 
-void eyepiece_init(EyepieceState *e, unsigned seed);
+void eyepiece_init(EyepieceState *e);
 void eyepiece_on_swap(EyepieceState *e, unsigned seed); // eyepiece changed: refocus!
 
 // UI actions the player clicked this frame; caller applies them.
@@ -30,7 +30,6 @@ typedef struct {
     int cycle_scope;    // -1 prev / +1 next / 0 none
     bool to_chart;
     bool sync_clicked;  // GoTo sync requested with a target centered
-    const Dso *logged;  // object logged this frame (for the knowledge layer)
 } EyepieceActions;
 
 // Input + render for one frame. sim_dt is simulation seconds elapsed.

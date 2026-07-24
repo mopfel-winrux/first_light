@@ -16,5 +16,7 @@ bool ui_slider(Rectangle track, float *value);
 // True if the mouse is over any rect a widget drew this frame (reset each frame).
 bool ui_mouse_over_ui(void);
 void ui_frame_start(void);
+// Display tint for a star's B-V color index (shared by chart + eyepiece).
+Color ui_star_color(float bv);
 
 #endif

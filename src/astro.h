@@ -8,15 +8,10 @@
 // < 0.02 deg for the Sun — far beyond anything visible at game scale.
 
 double astro_jd_from_unix(double unix_seconds);
-double astro_unix_from_jd(double jd);
 
 // Greenwich / local mean sidereal time, degrees [0, 360).
 double astro_gmst_deg(double jd);
 double astro_lst_deg(double jd, double lon_deg_east);
-
-// RA/Dec -> Alt/Az (az from north, through east). No refraction.
-void astro_eq_to_altaz(double ra_deg, double dec_deg, double lst_deg,
-                       double lat_deg, double *alt_deg, double *az_deg);
 
 // Saemundsson refraction: true altitude -> apparent altitude (deg).
 double astro_apparent_alt(double true_alt_deg);
@@ -24,8 +19,7 @@ double astro_apparent_alt(double true_alt_deg);
 // Low-precision solar position (Meeus), J2000-of-date treated as J2000.
 void astro_sun_radec(double jd, double *ra_deg, double *dec_deg);
 
-// Low-precision lunar position (truncated Meeus, ~0.3 deg — fine for phase,
-// rise/set and chart plotting; the eyepiece Moon gets its own pass in M4).
+// Low-precision lunar position (truncated Meeus + J2000 correction, ~3 arcmin).
 void astro_moon_radec(double jd, double *ra_deg, double *dec_deg);
 
 // Illuminated fraction [0,1] and whether the Moon is waxing.
@@ -75,5 +69,12 @@ void astro_altaz_from_j2000(double jd, double lon_deg_east, double lat_deg,
 
 // Unit vector from RA/Dec.
 void astro_radec_to_vec(double ra_deg, double dec_deg, float v[3]);
+
+// Horizontal-frame unit vector (components north, east, up) from az/alt.
+void astro_horiz_vec(double az_deg, double alt_deg, double out[3]);
+
+// az/alt at jd -> J2000 unit vector (inverse of astro_altaz_from_j2000).
+void astro_horiz_to_j2000(double jd, double lon_deg_east, double lat_deg,
+                          double az_deg, double alt_deg, float out[3]);
 
 #endif

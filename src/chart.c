@@ -4,6 +4,7 @@
 #include "rlgl.h"
 #include "ui.h"
 #include "solarsys.h"
+#include "save.h"
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -16,16 +17,9 @@ typedef struct {
     double cx, cy, scale;
 } Proj;
 
-static void horiz_vec(double az_deg, double alt_deg, double out[3]) {
-    double az = az_deg * D2R, alt = alt_deg * D2R;
-    out[0] = cos(alt) * cos(az);   // N
-    out[1] = cos(alt) * sin(az);   // E
-    out[2] = sin(alt);             // U
-}
-
 static void proj_setup(Proj *p, const ChartView *v, const Config *cfg, double jd) {
     astro_sky_frame(jd, cfg->longitude, cfg->latitude, p->n, p->e, p->z);
-    horiz_vec(v->center_az, v->center_alt, p->C);
+    astro_horiz_vec(v->center_az, v->center_alt, p->C);
     double az = v->center_az * D2R, alt = v->center_alt * D2R;
     p->R[0] = -sin(az); p->R[1] = cos(az); p->R[2] = 0;              // +screen x
     p->U[0] = -sin(alt) * cos(az); p->U[1] = -sin(alt) * sin(az); p->U[2] = cos(alt);
@@ -59,16 +53,6 @@ static bool on_screen(Vector2 s, float pad) {
            s.x < GetScreenWidth() + pad && s.y < GetScreenHeight() + pad;
 }
 
-static Color bv_color(float bv) {
-    // Rough B-V to display tint.
-    if (bv < 0.0f)  return (Color){ 170, 191, 255, 255 };
-    if (bv < 0.3f)  return (Color){ 210, 220, 255, 255 };
-    if (bv < 0.6f)  return (Color){ 248, 247, 255, 255 };
-    if (bv < 1.0f)  return (Color){ 255, 244, 214, 255 };
-    if (bv < 1.5f)  return (Color){ 255, 221, 180, 255 };
-    return (Color){ 255, 189, 150, 255 };
-}
-
 static Color sky_color(double sun_alt, int bortle) {
     // Night floor lifts a touch with light pollution.
     Color night = { (unsigned char)(6 + bortle * 2),
@@ -98,7 +82,6 @@ void chart_init(ChartView *v) {
     v->show_conlines = true;
     v->show_labels = true;
     v->show_dsos = true;
-    v->dragging = false;
 }
 
 // Inverse stereographic: screen point -> az/alt. Mirrors proj_point's math.
@@ -134,7 +117,7 @@ void chart_handle_input(ChartView *v, Mount *mnt, const Config *cfg, double jd,
         unproject(&p, GetMousePosition(), &az, &alt);
         if (alt > -5.0)
             mount_reddot_point(mnt, az, alt,
-                               cfg->reddot_error_deg * ((owned_acc & 16u) ? 0.5 : 1.0),
+                               cfg->reddot_error_deg * (ACC_HAS(owned_acc, ACC_TELRAD) ? 0.5 : 1.0),
                                (unsigned)(jd * 86400.0));
     }
 
@@ -209,8 +192,8 @@ static void draw_ground(const Proj *p) {
         bool prev_ok = false;
         for (int az = 0; az <= 360; az += 4) {
             double h[3], g[3];
-            horiz_vec(az, band_alt[b], h);
-            horiz_vec(az, band_alt[b + 1], g);
+            astro_horiz_vec(az, band_alt[b], h);
+            astro_horiz_vec(az, band_alt[b + 1], g);
             Vector2 sh, sg;
             bool ok = proj_ground_pt(p, h, &sh) && proj_ground_pt(p, g, &sg);
             if (ok && n < 182) {
@@ -233,7 +216,7 @@ static void draw_ground(const Proj *p) {
         bool prev_ok = false;
         for (int az = 0; az <= 360; az += 4) {
             double g[3];
-            horiz_vec(az, -75.0, g);
+            astro_horiz_vec(az, -75.0, g);
             Vector2 sg;
             bool ok = proj_ground_pt(p, g, &sg);
             if (ok && prev_ok) {
@@ -249,7 +232,7 @@ static void draw_ground(const Proj *p) {
     const char *names[8] = { "N", "NE", "E", "SE", "S", "SW", "W", "NW" };
     for (int i = 0; i < 8; i++) {
         double hp[3];
-        horiz_vec(i * 45.0, 1.5, hp);
+        astro_horiz_vec(i * 45.0, 1.5, hp);
         Vector2 s;
         if (proj_point(p, hp, &s) && on_screen(s, 0))
             DrawText(names[i], (int)s.x - 6, (int)s.y - 10, 20, (Color){ 140, 170, 140, 255 });
@@ -259,7 +242,7 @@ static void draw_ground(const Proj *p) {
 // Scope aim indicator: the eyepiece's true FOV plus the 4-deg red-dot ring.
 static void draw_scope_marker(const Proj *p, const Mount *mnt, const Optics *o) {
     double aim[3];
-    horiz_vec(mnt->aim_az, mnt->aim_alt, aim);
+    astro_horiz_vec(mnt->aim_az, mnt->aim_alt, aim);
     Vector2 sc;
     if (!proj_point(p, aim, &sc)) return;
     Color rc = { 220, 70, 60, 200 };
@@ -327,7 +310,7 @@ void chart_draw(const ChartView *v, const Catalog *cat, const Config *cfg,
         if (!proj_point(&p, h, &sc) || !on_screen(sc, 8)) continue;
         float r = (6.8f - s->mag) * 0.42f * zf;
         if (r < 0.6f) r = 0.6f;
-        Color c = bv_color(s->bv);
+        Color c = ui_star_color(s->bv);
         float fade = limit_mag - s->mag; // soften stars near the limit
         if (fade < 1.0f) c.a = (unsigned char)(90 + fade * 165);
         if (s->mag < 1.5f)
@@ -451,24 +434,19 @@ void chart_draw(const ChartView *v, const Catalog *cat, const Config *cfg,
 
 bool chart_project(const ChartView *v, const Config *cfg, double jd,
                    const float vec[3], Vector2 *out) {
-    Proj p;
-    proj_setup(&p, v, cfg, jd);
+    // ~100 calls per frame share identical parameters: memoize the frame
+    static double m_jd = -1, m_az = -1, m_alt = -999, m_scale = -1;
+    static int m_w = -1, m_h = -1;
+    static Proj p;
+    if (jd != m_jd || v->center_az != m_az || v->center_alt != m_alt ||
+        v->scale != m_scale || GetScreenWidth() != m_w || GetScreenHeight() != m_h) {
+        proj_setup(&p, v, cfg, jd);
+        m_jd = jd; m_az = v->center_az; m_alt = v->center_alt;
+        m_scale = v->scale; m_w = GetScreenWidth(); m_h = GetScreenHeight();
+    }
     double h[3];
     eq_to_horiz(&p, vec, h);
     if (h[2] < 0.03) return false;
     return proj_point(&p, h, out) && on_screen(*out, 0);
 }
 
-bool chart_screen_to_j2000(const ChartView *v, const Config *cfg, double jd,
-                           Vector2 screen, float out[3]) {
-    Proj p;
-    proj_setup(&p, v, cfg, jd);
-    double az, alt;
-    unproject(&p, screen, &az, &alt);
-    if (alt < -2.0) return false;
-    double h[3];
-    horiz_vec(az, alt, h);
-    for (int i = 0; i < 3; i++)
-        out[i] = (float)(h[0] * p.n[i] + h[1] * p.e[i] + h[2] * p.z[i]);
-    return true;
-}

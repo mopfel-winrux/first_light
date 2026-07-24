@@ -5,6 +5,8 @@
 #include "solarsys.h"
 #include "events.h"
 #include "audio.h"
+#include "util.h"
+#include "save.h"
 #include "rlgl.h"
 #include <math.h>
 #include <stdio.h>
@@ -17,20 +19,15 @@ typedef struct {
     double n[3], e[3], z[3];
     double C[3], R[3], U[3];
     double cx, cy, scale; // px per radian
+    float ceq[3];         // field center as an equatorial unit vector
+    float cullcos;        // dot-product cull threshold for the star loops
 } EpProj;
-
-static void horiz_vec(double az_deg, double alt_deg, double out[3]) {
-    double az = az_deg * D2R, alt = alt_deg * D2R;
-    out[0] = cos(alt) * cos(az);
-    out[1] = cos(alt) * sin(az);
-    out[2] = sin(alt);
-}
 
 static void ep_proj_setup(EpProj *p, const Config *cfg, const Mount *m,
                           const Optics *o, double jd, double cx, double cy,
                           double radius_px) {
     astro_sky_frame(jd, cfg->longitude, cfg->latitude, p->n, p->e, p->z);
-    horiz_vec(m->aim_az, m->aim_alt, p->C);
+    astro_horiz_vec(m->aim_az, m->aim_alt, p->C);
     double az = m->aim_az * D2R, alt = m->aim_alt * D2R;
     p->R[0] = -sin(az); p->R[1] = cos(az); p->R[2] = 0;
     p->U[0] = -sin(alt) * cos(az); p->U[1] = -sin(alt) * sin(az); p->U[2] = cos(alt);
@@ -38,6 +35,10 @@ static void ep_proj_setup(EpProj *p, const Config *cfg, const Mount *m,
     if (o->flip_y) { p->U[0] = -p->U[0]; p->U[1] = -p->U[1]; p->U[2] = -p->U[2]; }
     p->cx = cx; p->cy = cy;
     p->scale = radius_px / (o->tfov_deg * 0.5 * D2R);
+    for (int i = 0; i < 3; i++)
+        p->ceq[i] = (float)(p->C[0] * p->n[i] + p->C[1] * p->e[i] +
+                            p->C[2] * p->z[i]);
+    p->cullcos = cosf((float)((o->tfov_deg * 0.75 + 0.5) * D2R));
 }
 
 static bool ep_project(const EpProj *p, const float v[3], Vector2 *out) {
@@ -55,28 +56,29 @@ static bool ep_project(const EpProj *p, const float v[3], Vector2 *out) {
     return true;
 }
 
-static Color bv_color(float bv) {
-    if (bv < 0.0f)  return (Color){ 180, 198, 255, 255 };
-    if (bv < 0.3f)  return (Color){ 215, 224, 255, 255 };
-    if (bv < 0.6f)  return (Color){ 248, 247, 255, 255 };
-    if (bv < 1.0f)  return (Color){ 255, 244, 214, 255 };
-    if (bv < 1.5f)  return (Color){ 255, 221, 180, 255 };
-    return (Color){ 255, 189, 150, 255 };
-}
-
 static unsigned hashstr(const char *s) {
     unsigned h = 2166136261u;
     while (*s) h = (h ^ (unsigned char)*s++) * 16777619u;
     return h;
 }
 
-static float frand(unsigned *st) {
-    *st = *st * 1664525u + 1013904223u;
-    return (*st >> 8 & 0xFFFFFF) / 16777216.0f;
+// One home for the dwell-candidacy rules every observable target shares:
+// qualify well inside the field (with keep-hysteresis), rate scales with how
+// easy the target is, centering helps, extra_rate carries per-type modifiers
+// (averted-gaze engagement, seeing penalties). Tuning lives HERE only.
+static void ep_observe(Journal *jr, const Dso *d, float vis, float dist,
+                       double Rpx, float extra_rate, bool focused,
+                       double sim_dt) {
+    float keep_r = journal_is_tracked(jr, d) ? 0.75f : 0.55f;
+    if (dist >= keep_r * (float)Rpx) return;
+    float rate = 0.45f + 0.35f * vis;
+    if (rate > 1.8f) rate = 1.8f;
+    if (dist < 0.20f * (float)Rpx) rate *= 1.2f;
+    rate *= extra_rate;
+    journal_observe(jr, d, vis, focused ? sim_dt : 0.0, rate);
 }
 
-void eyepiece_init(EyepieceState *e, unsigned seed) {
-    (void)seed;
+void eyepiece_init(EyepieceState *e) {
     e->focus_pos = 0.5f;
     e->focus_sharp = 0.5f; // first light is sharp; swaps require refocusing
     e->wobble_t = 0;
@@ -85,12 +87,10 @@ void eyepiece_init(EyepieceState *e, unsigned seed) {
 }
 
 void eyepiece_on_swap(EyepieceState *e, unsigned seed) {
-    // Proper avalanche hash: consecutive (scope, eyepiece) seeds must land far
-    // apart, or every eyepiece ends up accidentally parfocal. Deterministic:
-    // the same combo always focuses at the same knob position (learnable).
-    seed ^= seed >> 16; seed *= 0x7feb352du;
-    seed ^= seed >> 15; seed *= 0x846ca68bu;
-    seed ^= seed >> 16;
+    // Avalanche so consecutive (scope, eyepiece) seeds land far apart —
+    // otherwise every eyepiece is accidentally parfocal. Deterministic: the
+    // same combo always focuses at the same knob position (learnable).
+    seed = fl_avalanche(seed);
     e->focus_sharp = 0.15f + (seed >> 8 & 0xFFFF) / 65535.0f * 0.7f;
 }
 
@@ -137,7 +137,7 @@ static void ep_local_dirs(const EpProj *p, double ra, double dec,
 // ellipse. sundir points toward the bright limb on screen.
 static void ep_draw_phase_disk(Vector2 c, float R, Vector2 sundir, float illum,
                                Color lit, Color dark) {
-    DrawCircleV(c, R, dark);
+    if (dark.a) DrawCircleV(c, R, dark);
     Vector2 u = sundir;
     Vector2 w = { -u.y, u.x };
     float s = -(2.0f * illum - 1.0f); // terminator semi-axis (signed)
@@ -259,52 +259,13 @@ static void ep_draw_moon_surface(Vector2 c, float R, Vector2 e, Vector2 n,
     }
 }
 
-static const char *ep_type_name(const char *t) {
-    if (!strcmp(t, "GAL")) return "galaxy";
-    if (!strcmp(t, "GC"))  return "globular cluster";
-    if (!strcmp(t, "OC"))  return "open cluster";
-    if (!strcmp(t, "PN"))  return "planetary nebula";
-    if (!strcmp(t, "EN"))  return "emission nebula";
-    if (!strcmp(t, "RN"))  return "reflection nebula";
-    if (!strcmp(t, "SNR")) return "supernova remnant";
-    if (!strcmp(t, "COM")) return "comet";
-    return "deep-sky object";
-}
 
-// nearest constellation by figure lines (cheap enough, but cached per target)
-static int ep_nearest_con(const Catalog *cat, const Dso *d) {
-    static const Dso *cache_for = NULL;
-    static int cache_ci = -1;
-    if (d == cache_for) return cache_ci;
-    float bd = 1e9f;
-    char code[4] = "";
-    for (int i = 0; i < cat->nsegs; i++) {
-        const float *a = cat->segs[i].v1, *b = cat->segs[i].v2;
-        float ab[3] = { b[0] - a[0], b[1] - a[1], b[2] - a[2] };
-        float apv[3] = { d->v[0] - a[0], d->v[1] - a[1], d->v[2] - a[2] };
-        float den = ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2];
-        float t = den > 1e-12f
-                      ? (apv[0] * ab[0] + apv[1] * ab[1] + apv[2] * ab[2]) / den : 0;
-        if (t < 0) t = 0;
-        if (t > 1) t = 1;
-        float cx2 = a[0] + t * ab[0] - d->v[0];
-        float cy2 = a[1] + t * ab[1] - d->v[1];
-        float cz2 = a[2] + t * ab[2] - d->v[2];
-        float dist = cx2 * cx2 + cy2 * cy2 + cz2 * cz2;
-        if (dist < bd) { bd = dist; memcpy(code, cat->segs[i].con, 4); }
-    }
-    cache_for = d;
-    cache_ci = -1;
-    for (int i = 0; i < cat->ncons; i++)
-        if (!strcmp(cat->cons[i].con, code)) { cache_ci = i; break; }
-    return cache_ci;
-}
 
 // Assemble the detail-spotting quiz for a DSO: which claims about the view
 // are actually true with THIS gear under THIS sky? Uses the same conditions
 // the renderer uses, so every "real" detail is genuinely on screen.
 static int build_quiz(EyepieceState *e, const Dso *d, float ap_mm, float mag,
-                      float bortle, float vis, FilterId filt) {
+                      float vis) {
     const char *real[4];
     int nreal = 0;
     bool gal = !strcmp(d->type, "GAL"), gc = !strcmp(d->type, "GC");
@@ -374,18 +335,24 @@ static void ep_draw_finder(const Catalog *cat, const Config *cfg,
     float limit = sky_nelm(sky) + (kind == 2 ? 3.2f : 0.0f);
     EpProj p;
     astro_sky_frame(jd, cfg->longitude, cfg->latitude, p.n, p.e, p.z);
-    horiz_vec(mnt->aim_az, mnt->aim_alt, p.C);
+    astro_horiz_vec(mnt->aim_az, mnt->aim_alt, p.C);
     double az = mnt->aim_az * D2R, alt = mnt->aim_alt * D2R;
     p.R[0] = -sin(az); p.R[1] = cos(az); p.R[2] = 0;
     p.U[0] = -sin(alt) * cos(az); p.U[1] = -sin(alt) * sin(az); p.U[2] = cos(alt);
     p.cx = fx; p.cy = fy;
     p.scale = fR / (half_deg * D2R);
+    for (int i = 0; i < 3; i++)
+        p.ceq[i] = (float)(p.C[0] * p.n[i] + p.C[1] * p.e[i] + p.C[2] * p.z[i]);
+    p.cullcos = cosf((float)(half_deg * 1.2 * D2R));
 
     DrawCircleV((Vector2){ fx, fy }, fR + 3, (Color){ 30, 32, 38, 255 });
     DrawCircleV((Vector2){ fx, fy }, fR, (Color){ 10, 12, 17, 255 });
     for (int i = 0; i < cat->nstars; i++) {
         const Star *s = &cat->stars[i];
         if (s->mag > limit) break;
+        if (s->v[0] * p.ceq[0] + s->v[1] * p.ceq[1] + s->v[2] * p.ceq[2] <
+            p.cullcos)
+            continue;
         Vector2 sc;
         if (!ep_project(&p, s->v, &sc)) continue;
         float ddx = sc.x - fx, ddy = sc.y - fy;
@@ -444,7 +411,7 @@ long eyepiece_frame(EyepieceState *e, const Catalog *cat, const Config *cfg,
                     bool goto_available, unsigned owned_acc, EyepieceActions *act) {
     if (act) {
         act->select_ep = -1; act->select_filter = -1; act->to_chart = false;
-        act->sync_clicked = false; act->logged = NULL; act->cycle_scope = 0;
+        act->sync_clicked = false; act->cycle_scope = 0;
     }
     ui_frame_start();
     ensure_glow_tex();
@@ -481,7 +448,7 @@ long eyepiece_frame(EyepieceState *e, const Catalog *cat, const Config *cfg,
     bool gaze_in = gaze_d < Rpx;
 
     // blur: seeing (arcsec -> px, grows with magnification) + defocus
-    bool is_eye = l->scope->aperture_mm <= 7.5f; // naked eye: nothing to focus
+    bool is_eye = scope_is_eye(l->scope); // naked eye: nothing to focus
     float seeing_px = (float)(sky->seeing_arcsec / 206265.0 * p.scale);
     float defocus = is_eye ? 0 : fabsf(e->focus_pos - e->focus_sharp);
     float defocus_px = defocus * defocus * 60.0f * (float)(Rpx / 300.0);
@@ -509,24 +476,18 @@ long eyepiece_frame(EyepieceState *e, const Catalog *cat, const Config *cfg,
         // is visual only. Hysteresis: qualify well inside the field, keep
         // until the object nears the field stop.
         float vis_pot = vis + (float)cfg->averted_gain_mag * 0.85f;
-        float keep_r = journal_is_tracked(jr, d) ? 0.75f : 0.55f;
-        if (dist < keep_r * Rpx && vis_pot > 0.25f) {
-            // Observation speed: bright/easy objects read fast, threshold
-            // smudges demand patience; centering and engaged (averted) gaze
-            // help; bad seeing slows the study of small targets.
-            float rate = 0.45f + 0.35f * vis_pot;
-            if (rate > 1.8f) rate = 1.8f;
-            if (dist < 0.20f * Rpx) rate *= 1.2f;
-            if (gaze_in) {
+        if (vis_pot > 0.25f) {
+            float extra = 1.0f;
+            if (gaze_in) { // engaged averted gaze speeds the study
                 float gd = sqrtf((mouse.x - sc.x) * (mouse.x - sc.x) +
                                  (mouse.y - sc.y) * (mouse.y - sc.y));
                 float g = averted_gain(gd, (float)Rpx, l->ep->afov_deg,
                                        (float)cfg->averted_gain_mag);
-                if (g > 0) rate *= 1.0f + 0.4f * g / 0.6f;
+                if (g > 0) extra *= 1.0f + 0.4f * g / 0.6f;
             }
             if (rmaj < 0.04f * Rpx && sky->seeing_arcsec > 3.0f)
-                rate *= 0.75f; // small target boiling in poor seeing
-            journal_observe(jr, d, vis_pot, focused ? sim_dt : 0.0, rate);
+                extra *= 0.75f; // small target boiling in poor seeing
+            ep_observe(jr, d, vis_pot, dist, Rpx, extra, focused, sim_dt);
         }
 
         // averted vision: smooth retinal-sensitivity curve (rendering only)
@@ -565,9 +526,9 @@ long eyepiece_frame(EyepieceState *e, const Catalog *cat, const Config *cfg,
             unsigned cseed = seed;
             int shown = 0, total = 0;
             for (int k = 0; k < nmem; k++) { // count pass
-                frand(&cseed); frand(&cseed);
+                fl_frand(&cseed); fl_frand(&cseed);
                 float mmag = d->mag + (glob ? 2.8f : 1.0f)
-                           + powf(frand(&cseed), glob ? 1.5f : 1.0f) * 4.5f;
+                           + powf(fl_frand(&cseed), glob ? 1.5f : 1.0f) * 4.5f;
                 total++;
                 if (t_limit - (mmag + star_loss) >= 0) shown++;
             }
@@ -578,10 +539,10 @@ long eyepiece_frame(EyepieceState *e, const Catalog *cat, const Config *cfg,
             gl.a = (unsigned char)(glow_a * 0.95f);
             draw_glow(sc, rmaj * (glob ? 0.45f : 0.6f), rmaj * (glob ? 0.45f : 0.6f), gl);
             for (int k = 0; k < nmem; k++) { // resolved sprinkle
-                float ang = frand(&seed) * 6.2832f;
-                float rad = glob ? powf(frand(&seed), 2.0f) : sqrtf(frand(&seed));
+                float ang = fl_frand(&seed) * 6.2832f;
+                float rad = glob ? powf(fl_frand(&seed), 2.0f) : sqrtf(fl_frand(&seed));
                 float mmag = d->mag + (glob ? 2.8f : 1.0f)
-                           + powf(frand(&seed), glob ? 1.5f : 1.0f) * 4.5f;
+                           + powf(fl_frand(&seed), glob ? 1.5f : 1.0f) * 4.5f;
                 float rel = t_limit - (mmag + star_loss);
                 if (rel < 0) continue;
                 Vector2 ps = { sc.x + cosf(ang) * rad * rmaj,
@@ -602,7 +563,6 @@ long eyepiece_frame(EyepieceState *e, const Catalog *cat, const Config *cfg,
                              ? (Color){ 190, 225, 205, 0 } : (Color){ 210, 212, 218, 0 };
             // Soft gradient sprite: halo + brighter middle. Objects filling
             // the field get a gentler wash so they read as glow, not paint.
-            // (Per-object morphology arrives in M4.)
             float amax = a;
             if (rmaj > 0.4f * Rpx) amax *= 0.5f;
             float rminE = galaxy ? rmin : rmaj * 0.85f;
@@ -676,8 +636,8 @@ long eyepiece_frame(EyepieceState *e, const Catalog *cat, const Config *cfg,
                 unsigned ms = hashstr(d->id);
                 Color blob = { 214, 217, 223, (unsigned char)(amax * 0.4f) };
                 for (int k2 = 0; k2 < 6; k2++) {
-                    float aa = frand(&ms) * 6.283f;
-                    float rr2 = (0.3f + frand(&ms) * 0.55f) * rmaj;
+                    float aa = fl_frand(&ms) * 6.283f;
+                    float rr2 = (0.3f + fl_frand(&ms) * 0.55f) * rmaj;
                     draw_glow((Vector2){ sc.x + cosf(aa) * rr2,
                                          sc.y + sinf(aa) * rr2 * (rminE / rmaj) },
                               rmaj * 0.18f, rmaj * 0.15f, blob);
@@ -691,6 +651,10 @@ long eyepiece_frame(EyepieceState *e, const Catalog *cat, const Config *cfg,
     for (int i = 0; i < cat->nstars; i++) {
         const Star *s = &cat->stars[i];
         if (s->mag + star_loss > t_limit + (float)cfg->averted_gain_mag) break;
+        // one dot product rejects the ~99% of the sky outside the field
+        if (s->v[0] * p.ceq[0] + s->v[1] * p.ceq[1] + s->v[2] * p.ceq[2] <
+            p.cullcos)
+            continue;
         Vector2 sc;
         if (!ep_project(&p, s->v, &sc)) continue;
         float dx = sc.x - (float)cx, dy = sc.y - (float)cy;
@@ -713,7 +677,7 @@ long eyepiece_frame(EyepieceState *e, const Catalog *cat, const Config *cfg,
 
         float r = 0.9f + rel * 0.26f;
         if (r > 5.5f) r = 5.5f;
-        Color c = bv_color(s->bv);
+        Color c = ui_star_color(s->bv);
         if (rel < 1.5f) c.a = (unsigned char)(70 + rel * 120);
 
         if (blur_px > r) { // blurred: spread the same light thinner
@@ -747,7 +711,7 @@ long eyepiece_frame(EyepieceState *e, const Catalog *cat, const Config *cfg,
                 unsigned seed = (unsigned)((di + 90) * 360 + rw) * 2654435761u + 17u;
                 int K = (int)(150.0 * cosd);
                 for (int k = 0; k < K; k++) {
-                    float ur = frand(&seed), ud = frand(&seed), um = frand(&seed);
+                    float ur = fl_frand(&seed), ud = fl_frand(&seed), um = fl_frand(&seed);
                     float mag = 10.0f + 5.5f * powf(um, 0.45f);
                     float rel = t_limit - (mag + star_loss);
                     if (rel < -0.6f) continue;
@@ -887,12 +851,8 @@ long eyepiece_frame(EyepieceState *e, const Catalog *cat, const Config *cfg,
                                    sc.y + (e_moon.y * fx + north.y * fy) * R };
                     float fdx = fp.x - (float)cx, fdy = fp.y - (float)cy;
                     float fdist = sqrtf(fdx * fdx + fdy * fdy);
-                    float keep2 = journal_is_tracked(jr, &fd2[k]) ? 0.75f : 0.55f;
-                    if (fdist > keep2 * Rpx) continue;
-                    float fvis = lf2[k].type == LF_RILLE ? 1.2f : 2.0f;
-                    float frate = 0.45f + 0.35f * fvis;
-                    if (fdist < 0.20f * Rpx) frate *= 1.2f;
-                    journal_observe(jr, &fd2[k], fvis, focused ? sim_dt : 0.0, frate);
+                    ep_observe(jr, &fd2[k], lf2[k].type == LF_RILLE ? 1.2f : 2.0f,
+                               fdist, Rpx, 1.0f, focused, sim_dt);
                 }
             } else if (i == 1 || i == 2) { // Mercury, Venus: phases
                 float R = pr < 1.2f ? 1.2f : pr;
@@ -955,14 +915,7 @@ long eyepiece_frame(EyepieceState *e, const Catalog *cat, const Config *cfg,
             static const float SOLVIS[8] = { 5.0f, 1.2f, 4.5f, 2.5f,
                                              4.0f, 3.5f, 1.0f, 0.6f };
             if (sol[i].mag + star_loss > t_limit + 0.6f) continue; // not visible
-            float vis = SOLVIS[i];
-            float keep_r = journal_is_tracked(jr, &sdso[i]) ? 0.75f : 0.55f;
-            if (dist < keep_r * Rpx) {
-                float rate = 0.45f + 0.35f * vis;
-                if (rate > 1.8f) rate = 1.8f;
-                if (dist < 0.20f * Rpx) rate *= 1.2f;
-                journal_observe(jr, &sdso[i], vis, focused ? sim_dt : 0.0, rate);
-            }
+            ep_observe(jr, &sdso[i], SOLVIS[i], dist, Rpx, 1.0f, focused, sim_dt);
         }
     }
 
@@ -1009,12 +962,8 @@ long eyepiece_frame(EyepieceState *e, const Catalog *cat, const Config *cfg,
                     tint.a = (unsigned char)(a * 0.9f);
                     draw_glow(sc, rmaj * 0.4f, rmaj * 0.4f, tint);
                     float vis_pot = vis + (float)cfg->averted_gain_mag * 0.85f;
-                    float keep_r = journal_is_tracked(jr, cm) ? 0.75f : 0.55f;
-                    if (dist < keep_r * Rpx && vis_pot > 0.25f) {
-                        float rate = 0.45f + 0.35f * vis_pot;
-                        if (rate > 1.8f) rate = 1.8f;
-                        journal_observe(jr, cm, vis_pot, focused ? sim_dt : 0.0, rate);
-                    }
+                    if (vis_pot > 0.25f)
+                        ep_observe(jr, cm, vis_pot, dist, Rpx, 1.0f, focused, sim_dt);
                 }
             }
         }
@@ -1043,7 +992,7 @@ long eyepiece_frame(EyepieceState *e, const Catalog *cat, const Config *cfg,
         float rel2 = t_limit - (db->mag2 + star_loss);
         float r2 = 0.9f + rel2 * 0.26f;
         if (r2 > 4.5f) r2 = 4.5f;
-        Color c2 = bv_color(db->bv2);
+        Color c2 = ui_star_color(db->bv2);
         if (blur_px > r2) {
             float k2 = r2 / blur_px;
             c2.a = (unsigned char)(255 * k2 * k2 + 14);
@@ -1057,13 +1006,7 @@ long eyepiece_frame(EyepieceState *e, const Catalog *cat, const Config *cfg,
                      - 1.0f) * 2.0f + 0.5f;
         if (vis < 0.4f) vis = 0.4f;
         if (vis > 5) vis = 5;
-        float keep_r = journal_is_tracked(jr, &cat->dbl_dsos[i]) ? 0.75f : 0.55f;
-        if (dist < keep_r * Rpx) {
-            float rate = 0.45f + 0.35f * vis;
-            if (rate > 1.8f) rate = 1.8f;
-            if (dist < 0.20f * Rpx) rate *= 1.2f;
-            journal_observe(jr, &cat->dbl_dsos[i], vis, focused ? sim_dt : 0.0, rate);
-        }
+        ep_observe(jr, &cat->dbl_dsos[i], vis, dist, Rpx, 1.0f, focused, sim_dt);
     }
 
     // field stop + mask outside the circle
@@ -1076,7 +1019,8 @@ long eyepiece_frame(EyepieceState *e, const Catalog *cat, const Config *cfg,
 
     if (l->scope->fixed_mag <= 0) // finders ride on telescopes only
         ep_draw_finder(cat, cfg, mnt, jd, sky,
-                       (owned_acc & 32u) ? 2 : (owned_acc & 16u) ? 1 : 0);
+                       ACC_HAS(owned_acc, ACC_FINDER_9X50) ? 2
+                       : ACC_HAS(owned_acc, ACC_TELRAD) ? 1 : 0);
 
     // ---- logging + right rail (all clickable) ----
     journal_frame_end(jr);
@@ -1160,15 +1104,14 @@ long eyepiece_frame(EyepieceState *e, const Catalog *cat, const Config *cfg,
                 bool dsoish = strcmp(just->type, "SOL") && strcmp(just->type, "LUN") &&
                               strcmp(just->type, "DBL");
                 if (dsoish && !e->quiz_open &&
-                    build_quiz(e, just, l->scope->aperture_mm, o.mag, sky->bortle,
-                               jr->track[i].vis, l->filter) >= 3) {
+                    build_quiz(e, just, l->scope->aperture_mm, o.mag,
+                               jr->track[i].vis) >= 3) {
                     e->quiz_open = true;
                     e->quiz_dso = just;
                 } else {
-                    long got = journal_log_i(jr, i, jd, l,
-                                             sky->bortle, sky->seeing_arcsec, 1.0f);
-                    earned += got;
-                    if (got > 0 && act) act->logged = just;
+                    earned += journal_log_i(jr, i, jd, l, sky->bortle,
+                                            sky->seeing_arcsec, 1.0f);
+                    (void)just;
                     i--; // entry removed; re-examine this slot
                 }
                 ty += 30;
@@ -1217,7 +1160,7 @@ long eyepiece_frame(EyepieceState *e, const Catalog *cat, const Config *cfg,
             long di = d - cat->dbl_dsos;
             if (di >= 0 && di < cat->ndbls) {
                 const DoubleStar *db = &cat->dbls[di];
-                int ci = ep_nearest_con(cat, d);
+                int ci = catalog_nearest_con(cat, d);
                 DrawText(TextFormat("double star in %s",
                                     ci >= 0 ? cat->cons[ci].name : "?"), rx, ty, 10, lab);
                 ty += 13;
@@ -1245,8 +1188,8 @@ long eyepiece_frame(EyepieceState *e, const Catalog *cat, const Config *cfg,
             DrawText(TextFormat("mag %.1f  %.0f\" across", d->mag, d->maj * 60), rx, ty, 10, lab);
             ty += 13;
         } else {
-            int ci = ep_nearest_con(cat, d);
-            DrawText(TextFormat("%s in %s", ep_type_name(d->type),
+            int ci = catalog_nearest_con(cat, d);
+            DrawText(TextFormat("%s in %s", catalog_type_name(d->type),
                                 ci >= 0 ? cat->cons[ci].name : "?"), rx, ty, 10, lab);
             ty += 13;
             DrawText(TextFormat("mag %.1f  %.0f' x %.0f'", d->mag, d->maj, d->min),
@@ -1313,19 +1256,13 @@ long eyepiece_frame(EyepieceState *e, const Catalog *cat, const Config *cfg,
                 float mult = 1.0f + 0.3f * hits - 0.25f * misses;
                 if (mult < 0.6f) mult = 0.6f;
                 if (mult > 2.0f) mult = 2.0f;
-                const Dso *just = e->quiz_dso;
-                long got = journal_log_i(jr, qi, jd, l,
-                                         sky->bortle, sky->seeing_arcsec, mult);
-                earned += got;
-                if (got > 0 && act) act->logged = just;
+                earned += journal_log_i(jr, qi, jd, l, sky->bortle,
+                                        sky->seeing_arcsec, mult);
                 e->quiz_open = false;
             }
             if (ui_button((Rectangle){ (float)(qx + 152), by2, 100, 28 }, "Skip quiz")) {
-                const Dso *just = e->quiz_dso;
-                long got = journal_log_i(jr, qi, jd, l,
-                                         sky->bortle, sky->seeing_arcsec, 1.0f);
-                earned += got;
-                if (got > 0 && act) act->logged = just;
+                earned += journal_log_i(jr, qi, jd, l, sky->bortle,
+                                        sky->seeing_arcsec, 1.0f);
                 e->quiz_open = false;
             }
             if (ui_button((Rectangle){ (float)(qx + qw - 76), by2, 64, 28 }, "Back"))

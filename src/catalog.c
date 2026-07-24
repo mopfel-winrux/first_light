@@ -149,6 +149,10 @@ bool catalog_load(Catalog *cat, const char *datadir) {
         fclose(fp);
     }
 
+    cat->nmessier = 0;
+    while (cat->nmessier < cat->ndsos && cat->dsos[cat->nmessier].id[0] == 'M')
+        cat->nmessier++;
+
     // resolve each segment's constellation index (lines gate on knowledge)
     for (int i = 0; i < cat->nsegs; i++) {
         cat->segs[i].con_idx = -1;
@@ -166,4 +170,52 @@ void catalog_free(Catalog *cat) {
     free(cat->stars); free(cat->segs); free(cat->cons); free(cat->dsos);
     free(cat->dbls); free(cat->dbl_dsos);
     memset(cat, 0, sizeof *cat);
+}
+
+int catalog_nearest_con(const Catalog *cat, const Dso *d) {
+    static const Dso *memo_for = NULL;
+    static int memo_ci = -1;
+    if (d == memo_for) return memo_ci;
+    float bd = 1e9f;
+    char code[4] = "";
+    for (int i = 0; i < cat->nsegs; i++) {
+        const float *a = cat->segs[i].v1, *b = cat->segs[i].v2;
+        float ab[3] = { b[0] - a[0], b[1] - a[1], b[2] - a[2] };
+        float ap[3] = { d->v[0] - a[0], d->v[1] - a[1], d->v[2] - a[2] };
+        float den = ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2];
+        float t = den > 1e-12f
+                      ? (ap[0] * ab[0] + ap[1] * ab[1] + ap[2] * ab[2]) / den
+                      : 0;
+        if (t < 0) t = 0;
+        if (t > 1) t = 1;
+        float cx = a[0] + t * ab[0] - d->v[0];
+        float cy = a[1] + t * ab[1] - d->v[1];
+        float cz = a[2] + t * ab[2] - d->v[2];
+        float dist = cx * cx + cy * cy + cz * cz;
+        if (dist < bd) {
+            bd = dist;
+            memcpy(code, cat->segs[i].con, 4);
+        }
+    }
+    memo_for = d;
+    memo_ci = -1;
+    for (int i = 0; i < cat->ncons; i++)
+        if (!strcmp(cat->cons[i].con, code)) {
+            memo_ci = i;
+            break;
+        }
+    return memo_ci;
+}
+
+const char *catalog_type_name(const char *t) {
+    if (!strcmp(t, "GAL")) return "galaxy";
+    if (!strcmp(t, "GC"))  return "globular cluster";
+    if (!strcmp(t, "OC"))  return "open cluster";
+    if (!strcmp(t, "PN"))  return "planetary nebula";
+    if (!strcmp(t, "EN"))  return "emission nebula";
+    if (!strcmp(t, "RN"))  return "reflection nebula";
+    if (!strcmp(t, "SNR")) return "supernova remnant";
+    if (!strcmp(t, "DN"))  return "dark nebula";
+    if (!strcmp(t, "COM")) return "comet";
+    return "deep-sky object";
 }

@@ -42,7 +42,7 @@ int sandbox_run(Config *cfgp, Catalog *catp) {
     int scope_i = 0, ep_i = 1; // 60mm achromat + 25mm Plossl
     Loadout gear = { &OPTICS_SCOPES[0], &OPTICS_EYEPIECES[1], FILT_NONE };
     EyepieceState eps;
-    eyepiece_init(&eps, 12345);
+    eyepiece_init(&eps);
 
     // Smoke-test hooks: STARGAZER_SHOT=file.png renders 30 frames, saves, exits.
     // STARGAZER_AIM=M13 starts in the eyepiece pointed dead-on at that object.

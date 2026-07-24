@@ -41,8 +41,23 @@ typedef struct {
     bool flip_x, flip_y;   // eyepiece image orientation vs the sky
 } Optics;
 
+// Index/mask contracts for OPTICS_SCOPES — owned_scopes bits are persisted
+// in save files, so the table is append-only.
+enum {
+    SCOPE_IDX_BINO_7X50 = 10,
+    SCOPE_IDX_BINO_15X70 = 11,
+    SCOPE_IDX_NAKED_EYE = 12,
+};
+#define SCOPE_MASK_TELESCOPES 0x7Fu   // the personally-ownable tube ladder
+#define SCOPE_MASK_BINOS ((1u << SCOPE_IDX_BINO_7X50) | (1u << SCOPE_IDX_BINO_15X70))
+#define SCOPE_MASK_EYE (1u << SCOPE_IDX_NAKED_EYE)
+#define scope_is_eye(s) ((s)->fixed_mag == 1)
+
 extern const Scope OPTICS_SCOPES[];
 extern const int OPTICS_NSCOPES;
+
+// Bitmask of club instruments, derived from the table's .club flags.
+unsigned optics_club_mask(void);
 extern const Eyepiece OPTICS_EYEPIECES[];
 extern const int OPTICS_NEYEPIECES;
 extern const char *OPTICS_FILTER_NAMES[FILT_COUNT];

@@ -14,7 +14,7 @@ typedef struct {
     int window_w, window_h;
     // 0 = start at the real current time; otherwise ISO date parsed to JD
     double start_jd;
-    double seeing_arcsec;       // tonight's seeing (weather system takes over in M3)
+    double seeing_arcsec;       // sandbox seeing (the game rolls weather nightly)
     double reddot_error_deg;    // pointing scatter of the red-dot finder
     bool realistic_orientation; // Newtonian 180-rotation / diagonal mirror
     double log_dwell_seconds;   // sim-seconds on target before logging allowed

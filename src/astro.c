@@ -1,5 +1,6 @@
 #include "astro.h"
 #include <math.h>
+#include <string.h>
 
 #define DEG2RAD_ (M_PI / 180.0)
 #define RAD2DEG_ (180.0 / M_PI)
@@ -13,10 +14,6 @@ double astro_jd_from_unix(double unix_seconds) {
     return unix_seconds / 86400.0 + 2440587.5;
 }
 
-double astro_unix_from_jd(double jd) {
-    return (jd - 2440587.5) * 86400.0;
-}
-
 double astro_gmst_deg(double jd) {
     // Meeus 12.4
     double t = (jd - 2451545.0) / 36525.0;
@@ -27,20 +24,6 @@ double astro_gmst_deg(double jd) {
 
 double astro_lst_deg(double jd, double lon_deg_east) {
     return wrap360(astro_gmst_deg(jd) + lon_deg_east);
-}
-
-void astro_eq_to_altaz(double ra_deg, double dec_deg, double lst_deg,
-                       double lat_deg, double *alt_deg, double *az_deg) {
-    double H = (lst_deg - ra_deg) * DEG2RAD_;
-    double dec = dec_deg * DEG2RAD_;
-    double lat = lat_deg * DEG2RAD_;
-    double sa = sin(lat) * sin(dec) + cos(lat) * cos(dec) * cos(H);
-    if (sa > 1.0) sa = 1.0;
-    if (sa < -1.0) sa = -1.0;
-    *alt_deg = asin(sa) * RAD2DEG_;
-    // azimuth from south, westward positive; +180 -> from north through east
-    double az = atan2(sin(H), cos(H) * sin(lat) - tan(dec) * cos(lat)) * RAD2DEG_;
-    *az_deg = wrap360(az + 180.0);
 }
 
 double astro_apparent_alt(double true_alt_deg) {
@@ -279,6 +262,13 @@ double astro_eastern_offset_hours(double jd) {
 
 // IAU 1976 precession matrix, J2000 -> mean equator/equinox of date (Meeus 21).
 static void precess_matrix(double jd, double P[3][3]) {
+    static double memo_day = -1e18;
+    static double memo[3][3];
+    double day = floor(jd);
+    if (day == memo_day) {
+        memcpy(P, memo, sizeof memo);
+        return;
+    }
     double T = (jd - 2451545.0) / 36525.0;
     double as = DEG2RAD_ / 3600.0; // arcsec -> rad
     double zeta = (2306.2181 * T + 0.30188 * T * T + 0.017998 * T * T * T) * as;
@@ -296,6 +286,8 @@ static void precess_matrix(double jd, double P[3][3]) {
     P[2][0] =  st * cz;
     P[2][1] = -st * sz;
     P[2][2] =  ct;
+    memo_day = day;
+    memcpy(memo, P, sizeof memo);
 }
 
 // out = P^T * v  (mean-of-date -> J2000)
@@ -353,6 +345,22 @@ void astro_altaz_from_j2000(double jd, double lon_deg_east, double lat_deg,
     *alt_deg = asin(U) * RAD2DEG_;
     double az = atan2(E, N) * RAD2DEG_;
     *az_deg = wrap360(az);
+}
+
+void astro_horiz_vec(double az_deg, double alt_deg, double out[3]) {
+    double az = az_deg * DEG2RAD_, alt = alt_deg * DEG2RAD_;
+    out[0] = cos(alt) * cos(az);
+    out[1] = cos(alt) * sin(az);
+    out[2] = sin(alt);
+}
+
+void astro_horiz_to_j2000(double jd, double lon_deg_east, double lat_deg,
+                          double az_deg, double alt_deg, float out[3]) {
+    double n[3], e[3], z[3], h[3];
+    astro_sky_frame(jd, lon_deg_east, lat_deg, n, e, z);
+    astro_horiz_vec(az_deg, alt_deg, h);
+    for (int i = 0; i < 3; i++)
+        out[i] = (float)(h[0] * n[i] + h[1] * e[i] + h[2] * z[i]);
 }
 
 void astro_radec_to_vec(double ra_deg, double dec_deg, float v[3]) {

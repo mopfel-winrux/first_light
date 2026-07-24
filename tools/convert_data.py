@@ -145,7 +145,6 @@ def ngc(path, dso_csv, lat=34.7, count=110):
     import json as _json
     d = _json.load(open(path))["features"]
     have = set()
-    rows_out = []
     for r in csv.DictReader(open(dso_csv)):
         have.add(r["desig"].replace(" ", ""))
     def mg(x):

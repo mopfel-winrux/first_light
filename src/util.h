@@ -1,0 +1,26 @@
+#ifndef UTIL_H
+#define UTIL_H
+
+// Tiny shared primitives. Header-only on purpose: these are one-liners that
+// were drifting apart as per-file copies.
+
+// Avalanche finisher: consecutive seeds land far apart.
+static inline unsigned fl_avalanche(unsigned h) {
+    h ^= h >> 16; h *= 0x7feb352du;
+    h ^= h >> 15; h *= 0x846ca68bu;
+    h ^= h >> 16;
+    return h;
+}
+
+// Two-value hash (deterministic world rolls: weather, events, club nights).
+static inline unsigned fl_hash2(unsigned a, unsigned b) {
+    return fl_avalanche(a * 2654435761u ^ (b + 0x9e3779b9u + (a << 6) + (a >> 2)));
+}
+
+// LCG stream in [0,1).
+static inline float fl_frand(unsigned *st) {
+    *st = *st * 1664525u + 1013904223u;
+    return (*st >> 8 & 0xFFFFFF) / 16777216.0f;
+}
+
+#endif

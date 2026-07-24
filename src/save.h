@@ -3,6 +3,17 @@
 
 #include <stdbool.h>
 
+// Accessory bits in Save.owned_acc — persisted in save files: append-only!
+typedef enum {
+    ACC_POLAR_SCOPE = 0,
+    ACC_MEMBERSHIP,
+    ACC_POCKET_ATLAS,
+    ACC_FULL_ATLAS,
+    ACC_TELRAD,
+    ACC_FINDER_9X50,
+} AccItem;
+#define ACC_HAS(acc_bits, a) (((acc_bits) >> (a)) & 1u)
+
 // The one save file (save.txt, key=value). RP earned lives in
 // observations.csv (the journal is the ledger); the save records what's been
 // spent and owned, plus where the calendar stands and what's been learned.
@@ -12,7 +23,7 @@ typedef struct {
     unsigned owned_scopes;  // bitmask into OPTICS_SCOPES
     unsigned owned_eps;     // bitmask into OPTICS_EYEPIECES
     unsigned owned_filters; // bitmask into FilterId (bit 0 = none, always set)
-    unsigned owned_acc;     // bit 0 = polar scope
+    unsigned owned_acc;     // bitmask of AccItem
     int mount_level;        // 0 alt-az, 1 +EQ, 2 +motor, 3 +GoTo
     unsigned world_seed;    // drives weather
     char learned[512];      // comma list of learned constellation codes

@@ -56,3 +56,10 @@ Optics optics_derive(const Loadout *l, bool realistic_orientation) {
     }
     return o;
 }
+
+unsigned optics_club_mask(void) {
+    unsigned m = 0;
+    for (int i = 0; i < OPTICS_NSCOPES; i++)
+        if (OPTICS_SCOPES[i].club) m |= 1u << i;
+    return m;
+}

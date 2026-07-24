@@ -77,3 +77,12 @@ bool ui_slider(Rectangle track, float *value) {
     }
     return false;
 }
+
+Color ui_star_color(float bv) {
+    if (bv < 0.0f)  return (Color){ 180, 198, 255, 255 };
+    if (bv < 0.3f)  return (Color){ 215, 224, 255, 255 };
+    if (bv < 0.6f)  return (Color){ 248, 247, 255, 255 };
+    if (bv < 1.0f)  return (Color){ 255, 244, 214, 255 };
+    if (bv < 1.5f)  return (Color){ 255, 221, 180, 255 };
+    return (Color){ 255, 189, 150, 255 };
+}

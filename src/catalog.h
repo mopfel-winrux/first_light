@@ -41,11 +41,19 @@ typedef struct {
     ConSeg *segs;  int nsegs;
     ConName *cons; int ncons;
     Dso *dsos;     int ndsos;
+    int nmessier;     // leading run of M-ids in dsos (rest are NGC/IC)
     DoubleStar *dbls; int ndbls;
     Dso *dbl_dsos;    // logging records for the doubles (type DBL)
 } Catalog;
 
 bool catalog_load(Catalog *cat, const char *datadir);
 void catalog_free(Catalog *cat);
+
+// Constellation nearest to an object, measured to the FIGURES (memoized per
+// object pointer, so per-frame callers are cheap). -1 if none.
+int catalog_nearest_con(const Catalog *cat, const Dso *d);
+
+// Human name for a DSO type code ("GC" -> "globular cluster").
+const char *catalog_type_name(const char *type);
 
 #endif

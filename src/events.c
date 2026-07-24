@@ -1,18 +1,13 @@
 #include "events.h"
 #include "astro.h"
 #include <math.h>
+#include "util.h"
 #include <stdio.h>
 #include <string.h>
 
 static unsigned g_seed = 1;
 
 void events_init(unsigned world_seed) { g_seed = world_seed; }
-
-static unsigned hash2(unsigned a, unsigned b) {
-    unsigned h = a * 2654435761u ^ (b + 0x9e3779b9u + (a << 6) + (a >> 2));
-    h ^= h >> 16; h *= 0x7feb352du; h ^= h >> 15; h *= 0x846ca68bu; h ^= h >> 16;
-    return h;
-}
 
 static const Shower SHOWERS[] = {
     { "Quadrantids", 1, 3, 120, 230.0f, 49.0f },
@@ -59,13 +54,13 @@ const Dso *events_comet(double jd) {
     if (fabs(jd - comet_cache_jd) > 0.25) {
         comet_cache_jd = jd;
         long cyc = (long)((jd - 2460000.0) / 120.0);
-        unsigned h = hash2((unsigned)cyc, g_seed);
+        unsigned h = fl_hash2((unsigned)cyc, g_seed);
         comet_on = false;
         if ((h & 0xFF) < 102) { // ~40% of cycles
             double day = jd - 2460000.0 - cyc * 120.0; // 0..120 in the cycle
             if (day >= 30 && day <= 62) {
                 double prog = (day - 30.0) / 32.0; // 0..1 across apparition
-                unsigned h2 = hash2(h, 7);
+                unsigned h2 = fl_hash2(h, 7);
                 float ra0 = (h2 & 0xFFFF) / 65535.0f * 360.0f;
                 float dec0 = ((h2 >> 16) / 65535.0f - 0.5f) * 50.0f;
                 memset(&comet, 0, sizeof comet);
@@ -89,7 +84,7 @@ const Dso *events_comet(double jd) {
 
 bool events_iss_pass(long night, double *start_jd, double *dur_days,
                      float *az0, float *sweep, float *peak_alt) {
-    unsigned h = hash2((unsigned)night, g_seed ^ 0x155u);
+    unsigned h = fl_hash2((unsigned)night, g_seed ^ 0x155u);
     if ((h & 0xFF) > 80) return false; // ~30% of nights get a good pass
     // evening pass between ~21:00 and 23:00 local (JD night+0.17 is local noon)
     double t0 = night + 0.17 + (9.0 + (h >> 8 & 0x7F) / 127.0 * 2.0) / 24.0;

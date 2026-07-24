@@ -146,7 +146,7 @@ bool solarsys_load_features(const char *datadir) {
     while (fgets(line, sizeof line, f) && nfeats < 80) {
         LunarFeature *lf = &feats[nfeats];
         char tbuf[12];
-        if (sscanf(line, "%15[^,],%11[^,],%f,%f,%f,%f", lf->name, tbuf,
+        if (sscanf(line, "%23[^,],%11[^,],%f,%f,%f,%f", lf->name, tbuf,
                    &lf->lat, &lf->lon, &lf->size_km, &lf->min_ap_mm) != 6)
             continue;
         lf->type = !strcmp(tbuf, "MARE") ? LF_MARE

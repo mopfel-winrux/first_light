@@ -16,6 +16,7 @@
 #include "solarsys.h"
 #include "events.h"
 #include "audio.h"
+#include "util.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <math.h>
@@ -168,59 +169,13 @@ static void trace_build(const Catalog *cat, int ci,
 // Constellation containing (well, nearest to) an object — measured to the
 // constellation FIGURES, not label centers, so border objects resolve right
 // (M1 belongs to Taurus's horn, not Orion's label).
-static int nearest_con(const Catalog *cat, const Dso *d) {
-    float bd = 1e9f;
-    char best_code[4] = "";
-    for (int i = 0; i < cat->nsegs; i++) {
-        const float *a = cat->segs[i].v1, *b = cat->segs[i].v2;
-        float ab[3] = { b[0] - a[0], b[1] - a[1], b[2] - a[2] };
-        float ap[3] = { d->v[0] - a[0], d->v[1] - a[1], d->v[2] - a[2] };
-        float denom = ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2];
-        float t = denom > 1e-12f
-                      ? (ap[0] * ab[0] + ap[1] * ab[1] + ap[2] * ab[2]) / denom
-                      : 0;
-        if (t < 0) t = 0;
-        if (t > 1) t = 1;
-        float cx2 = a[0] + t * ab[0] - d->v[0];
-        float cy2 = a[1] + t * ab[1] - d->v[1];
-        float cz2 = a[2] + t * ab[2] - d->v[2];
-        float dist = cx2 * cx2 + cy2 * cy2 + cz2 * cz2;
-        if (dist < bd) {
-            bd = dist;
-            memcpy(best_code, cat->segs[i].con, 4);
-        }
-    }
-    for (int i = 0; i < cat->ncons; i++)
-        if (!strcmp(cat->cons[i].con, best_code)) return i;
-    return -1;
-}
 
-static const char *dso_type_name(const char *t) {
-    if (!strcmp(t, "GAL")) return "galaxy";
-    if (!strcmp(t, "GC"))  return "globular cluster";
-    if (!strcmp(t, "OC"))  return "open cluster";
-    if (!strcmp(t, "PN"))  return "planetary nebula";
-    if (!strcmp(t, "EN"))  return "emission nebula";
-    if (!strcmp(t, "RN"))  return "reflection nebula";
-    if (!strcmp(t, "SNR")) return "supernova remnant";
-    if (!strcmp(t, "DN"))  return "dark nebula";
-    return "deep-sky object";
-}
 
-static unsigned ghash(unsigned a, unsigned b) {
-    unsigned h = a * 2654435761u ^ (b + 0x9e3779b9u);
-    h ^= h >> 16; h *= 0x7feb352du; h ^= h >> 15; h *= 0x846ca68bu; h ^= h >> 16;
-    return h;
-}
+
 
 static void altaz_vec_j2000(double jd, const Config *cfg, double az, double alt,
                             float out[3]) {
-    double n[3], e[3], z[3];
-    astro_sky_frame(jd, cfg->longitude, cfg->latitude, n, e, z);
-    double azr = az * 0.0174533, altr = alt * 0.0174533;
-    double h0 = cos(altr) * cos(azr), h1 = cos(altr) * sin(azr), h2 = sin(altr);
-    for (int i = 0; i < 3; i++)
-        out[i] = (float)(h0 * n[i] + h1 * e[i] + h2 * z[i]);
+    astro_horiz_to_j2000(jd, cfg->longitude, cfg->latitude, az, alt, out);
 }
 
 // Journal finder map: the object plotted against its constellation figure.
@@ -319,6 +274,11 @@ static void draw_finder_map(const Catalog *cat, const Dso *d, int ci, Rectangle 
 static int best_scope(unsigned owned);
 static int lowest_power_ep(unsigned owned);
 
+static MountMode next_mount_mode(MountMode m, int level) {
+    return m == MOUNT_ALTAZ ? MOUNT_EQ
+         : (m == MOUNT_EQ && level >= 2) ? MOUNT_EQ_TRACK : MOUNT_ALTAZ;
+}
+
 // Naked-eye limit at which each constellation becomes traceable: the
 // magnitude of its 60th-percentile figure star (you need to see most of the
 // figure, not just its lucida). Computed once from the star catalog.
@@ -358,7 +318,7 @@ static void activate_save(Config *cfg, const Catalog *cat, Save *sv, Journal *jr
                           bool *con_learned, int *scope_i, int *ep_i,
                           Loadout *gear, Mount *mnt, EyepieceState *eps,
                           const char *obs_path) {
-    sv->owned_scopes |= 1u << 12; // you always own your eyes
+    sv->owned_scopes |= SCOPE_MASK_EYE; // you always own your eyes
     if (sv->lat != 0 || sv->lon != 0) {
         cfg->latitude = sv->lat;
         cfg->longitude = sv->lon;
@@ -376,7 +336,7 @@ static void activate_save(Config *cfg, const Catalog *cat, Save *sv, Journal *jr
     mount_init(mnt);
     mount_set_mode(mnt, sv->mount_level >= 2 ? MOUNT_EQ_TRACK
                        : sv->mount_level == 1 ? MOUNT_EQ : MOUNT_ALTAZ);
-    eyepiece_init(eps, 1);
+    eyepiece_init(eps);
     events_init(sv->world_seed);
 }
 
@@ -393,29 +353,43 @@ static int first_steps(const Catalog *cat, const Save *sv, const Journal *jr,
         "Save up for your first telescope (600 RP)",
         "Split a double star (try Albireo or Mizar at high power)",
     };
+    static int memo_step = -2;
+    static int memo_nlogged = -1;
+    static unsigned memo_scopes;
+    static char memo_learned0 = -1;
+    if (jr->nlogged == memo_nlogged && sv->owned_scopes == memo_scopes &&
+        sv->learned[0] == memo_learned0 && memo_step != -2) {
+        if (memo_step >= 0) *label = STEPS[memo_step];
+        return memo_step;
+    }
+    memo_nlogged = jr->nlogged;
+    memo_scopes = sv->owned_scopes;
+    memo_learned0 = sv->learned[0];
+
     bool done[7];
     done[0] = sv->learned[0] != 0;
     done[1] = jr->nlogged > 0;
-    done[2] = (sv->owned_scopes & ((1u << 10) | (1u << 11))) != 0 ||
-              (sv->owned_scopes & 0x7Fu) != 0;
+    done[2] = (sv->owned_scopes & (SCOPE_MASK_BINOS | SCOPE_MASK_TELESCOPES)) != 0;
     done[3] = jr->nlogged >= 3;
     done[4] = false;
     int nlun;
     const LunarFeature *lf = solarsys_features(&nlun);
     const Dso *lund = solarsys_feature_dsos();
-    for (int i = 0; i < nlun; i++)
+    for (int i = 0; i < nlun && !done[4]; i++)
         if (lf[i].type == LF_MARE && journal_ever_logged(jr, lund[i].id))
             done[4] = true;
-    done[5] = (sv->owned_scopes & 0x7Fu) != 0;
+    done[5] = (sv->owned_scopes & SCOPE_MASK_TELESCOPES) != 0;
     done[6] = false;
-    for (int i = 0; i < cat->ndbls; i++)
+    for (int i = 0; i < cat->ndbls && !done[6]; i++)
         if (journal_ever_logged(jr, cat->dbl_dsos[i].id)) done[6] = true;
+    memo_step = -1;
     for (int i = 0; i < 7; i++)
         if (!done[i]) {
-            *label = STEPS[i];
-            return i;
+            memo_step = i;
+            break;
         }
-    return -1;
+    if (memo_step >= 0) *label = STEPS[memo_step];
+    return memo_step;
 }
 
 // Polaris (HYG): the alignment mini-game's guide star.
@@ -459,6 +433,11 @@ int game_run(Config *cfg, Catalog *cat) {
     snprintf(obs_path, sizeof obs_path, "observations%d.csv", slot);
     bool have_save = save_load(&sv, save_path);
     if (!have_save) save_defaults(&sv, now);
+
+    // pristine site defaults from settings.cfg — per-save overrides must
+    // never leak back into the global file via config_save
+    double def_lat = cfg->latitude, def_lon = cfg->longitude;
+    int def_bortle = cfg->home_bortle;
 
     Journal journal;
     Mount mnt;
@@ -525,7 +504,7 @@ int game_run(Config *cfg, Catalog *cat) {
     const char *shot = getenv("STARGAZER_SHOT");
     bool autosession = getenv("STARGAZER_AUTOSESSION") != NULL;
     if (getenv("STARGAZER_JOURNAL")) screen = SCR_JOURNAL;
-    if (getenv("STARGAZER_AUTOSESSION")) screen = SCR_CALENDAR;
+    if (autosession) screen = SCR_CALENDAR;
     if (getenv("STARGAZER_MENU_SHOT")) screen = SCR_MENU;
     const char *env_trace = getenv("STARGAZER_TRACE");
     if (env_trace) {
@@ -566,11 +545,20 @@ int game_run(Config *cfg, Catalog *cat) {
             DrawText(tag, mx - MeasureText(tag, 14) / 2, 184, 14,
                      (Color){ 160, 170, 190, 255 });
             float bw = 380, bx2 = mx - bw / 2, by3 = 250;
+            static Save peeks[3];
+            static bool peek_occ[3];
+            static double peeked_at = -10;
+            if (GetTime() - peeked_at > 1.0) { // don't hit the disk per frame
+                for (int sl = 0; sl < 3; sl++) {
+                    char sp2[16];
+                    snprintf(sp2, sizeof sp2, "save%d.txt", sl + 1);
+                    peek_occ[sl] = save_load(&peeks[sl], sp2);
+                }
+                peeked_at = GetTime();
+            }
             for (int sl = 1; sl <= 3; sl++) {
-                char sp2[16];
-                snprintf(sp2, sizeof sp2, "save%d.txt", sl);
-                Save peek;
-                bool occ = save_load(&peek, sp2);
+                Save peek = peeks[sl - 1];
+                bool occ = peek_occ[sl - 1];
                 if (occ) {
                     int yy, mm, dd, hh2, mi2, ss2;
                     astro_jd_to_civil(peek.today + 0.5, &yy, &mm, &dd, &hh2, &mi2, &ss2);
@@ -710,10 +698,10 @@ int game_run(Config *cfg, Catalog *cat) {
                     sv.lon = plon;
                     sv.bortle = ng_bortle;
                     if (ng_kit == 1) {
-                        sv.owned_scopes |= (1u << 0) | (1u << 10);
-                        sv.owned_acc |= 4u; // pocket atlas
+                        sv.owned_scopes |= (1u << 0) | (1u << SCOPE_IDX_BINO_7X50);
+                        sv.owned_acc |= 1u << ACC_POCKET_ATLAS;
                     }
-                    sv.owned_scopes |= 1u << 12;
+                    sv.owned_scopes |= SCOPE_MASK_EYE;
                     cfg->latitude = sv.lat;
                     cfg->longitude = sv.lon;
                     cfg->home_bortle = sv.bortle;
@@ -773,7 +761,11 @@ int game_run(Config *cfg, Catalog *cat) {
                    audio_set_volume((float)cfg->sound_volume); });
             #undef SROW
             if (ch3) {
-                config_save(cfg, "settings.cfg");
+                Config tosave = *cfg; // don't persist the save's site override
+                tosave.latitude = def_lat;
+                tosave.longitude = def_lon;
+                tosave.home_bortle = def_bortle;
+                config_save(&tosave, "settings.cfg");
                 journal.dwell_need_s = cfg->log_dwell_seconds;
             }
             if (ui_button((Rectangle){ 24, (float)sy2 + 12, 120, 34 }, "Back"))
@@ -853,9 +845,14 @@ int game_run(Config *cfg, Catalog *cat) {
             int yy, mm, dd;
             astro_jd_to_civil(day + 0.17, &yy, &mm, &dd, &hh, &mi, &ss);
             DrawText(TextFormat("Night of %04d-%02d-%02d", yy, mm, dd), px + 12, 88, 14, RAYWHITE);
-            double noon = day + 0.17;
-            double sunset = sun_cross(noon, noon + 0.5, -0.5, cfg);
-            double dark = sun_cross(noon, noon + 0.6, -18.0, cfg);
+            static long sun_day = -1;
+            static double sunset, dark;
+            if (sun_day != day) { // ~220 ephemeris scans; cache per day
+                double noon = day + 0.17;
+                sunset = sun_cross(noon, noon + 0.5, -0.5, cfg);
+                dark = sun_cross(noon, noon + 0.6, -18.0, cfg);
+                sun_day = day;
+            }
             char t1[8], t2[8];
             fmt_time(sunset, cfg, t1, sizeof t1);
             fmt_time(dark, cfg, t2, sizeof t2);
@@ -891,7 +888,7 @@ int game_run(Config *cfg, Catalog *cat) {
                 do_observe = true;
                 observe_mode = 0;
             }
-            if (sv.owned_acc & 2u) { // club member: alternate venues
+            if (ACC_HAS(sv.owned_acc, ACC_MEMBERSHIP)) { // member: alternate venues
                 if (ui_button((Rectangle){ (float)(px + 12), 380, 116, 30 },
                               "Dark-site trip")) {
                     do_observe = true;
@@ -956,8 +953,8 @@ int game_run(Config *cfg, Catalog *cat) {
                                  cfg->darksite_bortle);
                         toast_t = 4;
                     } else if (observe_mode == 2) {
-                        if ((ghash((unsigned)night, sv.world_seed ^ 0xC1u) & 0xFF) < 178) {
-                            session_scopes |= (1u << 7) | (1u << 8) | (1u << 9);
+                        if ((fl_hash2((unsigned)night, sv.world_seed ^ 0xC1u) & 0xFF) < 178) {
+                            session_scopes |= optics_club_mask();
                             snprintf(toast, sizeof toast,
                                      "The club domes are yours tonight! "
                                      "Find them in the scope switcher.");
@@ -977,11 +974,9 @@ int game_run(Config *cfg, Catalog *cat) {
                     goto_synced = false;
                     if (sv.mount_level >= 1) {
                         // sloppy starting alignment; the mini-game tightens it
-                        unsigned hs = (unsigned)night * 2654435761u ^ sv.world_seed;
-                        hs ^= hs >> 16; hs *= 0x7feb352du; hs ^= hs >> 15;
+                        unsigned hs = fl_hash2((unsigned)night, sv.world_seed);
                         al_x = 0.5 + (hs >> 8 & 0xFF) / 255.0 * 1.2;
-                        hs *= 0x846ca68bu; hs ^= hs >> 16;
-                        al_y = ((hs >> 8 & 0xFF) / 255.0 - 0.5) * 2.0;
+                        al_y = ((hs >> 20 & 0xFF) / 255.0 - 0.5) * 2.0;
                         mnt.polar_error_deg = sqrt(al_x * al_x + al_y * al_y);
                         screen = SCR_ALIGN;
                     } else {
@@ -995,7 +990,7 @@ int game_run(Config *cfg, Catalog *cat) {
             double lst = astro_lst_deg(jd, cfg->longitude);
             double ang = (lst - POLARIS_RA) * 3.14159265 / 180.0;
             double px_ = POLARIS_OFF * cos(ang), py_ = POLARIS_OFF * sin(ang);
-            bool have_ps = (sv.owned_acc & 1u) != 0;
+            bool have_ps = ACC_HAS(sv.owned_acc, ACC_POLAR_SCOPE);
 
             BeginDrawing();
             ui_frame_start();
@@ -1100,12 +1095,8 @@ int game_run(Config *cfg, Catalog *cat) {
                 gear.filter = (FilterId)next_owned(sv.owned_filters, gear.filter,
                                                    FILT_COUNT, 1);
             }
-            if (IsKeyPressed(KEY_M) && sv.mount_level > 0) {
-                MountMode next = mnt.mode == MOUNT_ALTAZ ? MOUNT_EQ
-                               : (mnt.mode == MOUNT_EQ && sv.mount_level >= 2)
-                                     ? MOUNT_EQ_TRACK : MOUNT_ALTAZ;
-                mount_set_mode(&mnt, next);
-            }
+            if (IsKeyPressed(KEY_M) && sv.mount_level > 0)
+                mount_set_mode(&mnt, next_mount_mode(mnt.mode, sv.mount_level));
 
             double speed;
             bool paused = false;
@@ -1175,10 +1166,10 @@ int game_run(Config *cfg, Catalog *cat) {
                     snprintf(toast, sizeof toast, "GoTo synced - pointing tightened");
                     toast_t = 3;
                 }
-                (void)act.logged; // constellations are learned by tracing them
             } else {
                 chart_handle_input(&chart, &mnt, cfg, jd, sv.owned_acc);
-                int atlas = (sv.owned_acc & 8u) ? 2 : (sv.owned_acc & 4u) ? 1 : 0;
+                int atlas = ACC_HAS(sv.owned_acc, ACC_FULL_ATLAS) ? 2
+                            : ACC_HAS(sv.owned_acc, ACC_POCKET_ATLAS) ? 1 : 0;
                 chart_draw(&chart, cat, cfg, jd, &mnt, &optics, con_learned,
                            &journal, atlas);
                 ui_frame_start();
@@ -1235,12 +1226,8 @@ int game_run(Config *cfg, Catalog *cat) {
                 if (ui_button((Rectangle){ bx, by, 150, 34 },
                               TextFormat("Mount: %s", mnt.mode == MOUNT_ALTAZ ? "alt-az"
                                          : mnt.mode == MOUNT_EQ ? "EQ" : "EQ+track"))
-                    && sv.mount_level > 0) {
-                    MountMode next = mnt.mode == MOUNT_ALTAZ ? MOUNT_EQ
-                                   : (mnt.mode == MOUNT_EQ && sv.mount_level >= 2)
-                                         ? MOUNT_EQ_TRACK : MOUNT_ALTAZ;
-                    mount_set_mode(&mnt, next);
-                }
+                    && sv.mount_level > 0)
+                    mount_set_mode(&mnt, next_mount_mode(mnt.mode, sv.mount_level));
                 bx += 158;
                 if (sv.mount_level >= 3) {
                     if (ui_button((Rectangle){ bx, by, 64, 34 }, "GoTo"))
@@ -1301,7 +1288,7 @@ int game_run(Config *cfg, Catalog *cat) {
                 if (shw && sun_alt < -9) {
                     // ZHR is per sim-hour; scale by time compression
                     double prob = shw->zhr / 3600.0 * speed * GetFrameTime();
-                    unsigned rh = ghash((unsigned)(jd * 86400.0), 3u);
+                    unsigned rh = fl_hash2((unsigned)(jd * 86400.0), 3u);
                     if ((rh & 0xFFFF) / 65535.0 < prob) {
                         met_az[met_slot] = (rh >> 16 & 0xFF) / 255.0f * 360.0f;
                         met_alt[met_slot] = 25.0f + (rh >> 24) / 255.0f * 50.0f;
@@ -1441,8 +1428,7 @@ int game_run(Config *cfg, Catalog *cat) {
                             toast_t = 3;
                         } else {
                             double perr = goto_synced ? 0.08 : 0.7;
-                            unsigned hs = (unsigned)(jd * 86400.0);
-                            hs ^= hs >> 16; hs *= 0x7feb352du;
+                            unsigned hs = fl_avalanche((unsigned)(jd * 86400.0));
                             double pa = (hs >> 8 & 0xFFFF) / 65535.0 * 6.28318;
                             alt += perr * cos(pa);
                             az += perr * sin(pa);
@@ -1722,10 +1708,9 @@ int game_run(Config *cfg, Catalog *cat) {
             const Dso *lund = solarsys_feature_dsos();
             solarsys_features(&nlun);
             const Dso *sold = solarsys_dsos(now);
-            const Dso *coll[5] = { cat->dsos, cat->dsos + 110, lund,
+            const Dso *coll[5] = { cat->dsos, cat->dsos + cat->nmessier, lund,
                                    cat->dbl_dsos, sold };
-            int ncoll[5] = { cat->ndsos < 110 ? cat->ndsos : 110,
-                             cat->ndsos > 110 ? cat->ndsos - 110 : 0,
+            int ncoll[5] = { cat->nmessier, cat->ndsos - cat->nmessier,
                              nlun, cat->ndbls, SOLAR_NBODIES };
             for (int t = 0; t < 5; t++) {
                 int got2 = 0;
@@ -1777,12 +1762,12 @@ int game_run(Config *cfg, Catalog *cat) {
                 const Dso *d = &wall[journal_sel];
                 bool skybound = strcmp(d->type, "LUN") && strcmp(d->type, "SOL");
                 DrawRectangleLines(jx - 8, 82, 520, 168, (Color){ 60, 66, 80, 255 });
-                int ci = skybound ? nearest_con(cat, d) : -1;
+                int ci = skybound ? catalog_nearest_con(cat, d) : -1;
                 Color hd = RAYWHITE, tx3 = { 170, 178, 195, 255 };
                 DrawText(TextFormat("%s%s%s", d->id, d->common[0] ? " - " : "",
                                     d->common), jx + 4, 92, 16, hd);
                 if (skybound)
-                    DrawText(TextFormat("%s in %s%s", dso_type_name(d->type),
+                    DrawText(TextFormat("%s in %s%s", catalog_type_name(d->type),
                                         ci >= 0 ? cat->cons[ci].name : "?",
                                         ci >= 0 && ci < 128 && !con_learned[ci]
                                             ? " (not yet traced)" : ""),
@@ -1810,7 +1795,7 @@ int game_run(Config *cfg, Catalog *cat) {
                     hist_for = journal_sel;
                     hist_count = 0;
                     hist_last[0] = 0;
-                    FILE *hf = fopen("observations.csv", "r");
+                    FILE *hf = fopen(obs_path, "r");
                     if (hf) {
                         char hb[200];
                         while (fgets(hb, sizeof hb, hf)) {
@@ -1870,29 +1855,38 @@ int game_run(Config *cfg, Catalog *cat) {
 
             int ry2 = 320;
             DrawText("Recent observations:", 24, ry2 - 20, 12, (Color){ 150, 158, 175, 255 });
-            FILE *jf = fopen("observations.csv", "r");
-            if (jf) {
-                char lines[10][120];
-                int nl = 0;
-                char buf[200];
-                if (fgets(buf, sizeof buf, jf)) {
-                    while (fgets(buf, sizeof buf, jf)) {
-                        char *nlp = strchr(buf, '\n');
-                        if (nlp) *nlp = 0;
-                        snprintf(lines[nl % 10], 120, "%s", buf);
-                        nl++;
+            static char rlines[10][120];
+            static int rshown = 0;
+            static long rkey = -1;
+            long key_now = journal.rp * 1000 + journal.nlogged + slot;
+            if (key_now != rkey) { // re-read only when the logbook changed
+                rkey = key_now;
+                rshown = 0;
+                FILE *jf = fopen(obs_path, "r");
+                if (jf) {
+                    char lines[10][120];
+                    int nl = 0;
+                    char buf[200];
+                    if (fgets(buf, sizeof buf, jf)) {
+                        while (fgets(buf, sizeof buf, jf)) {
+                            char *nlp = strchr(buf, '\n');
+                            if (nlp) *nlp = 0;
+                            snprintf(lines[nl % 10], 120, "%s", buf);
+                            nl++;
+                        }
                     }
+                    fclose(jf);
+                    rshown = nl < 10 ? nl : 10;
+                    for (int k = 0; k < rshown; k++)
+                        snprintf(rlines[k], 120, "%s",
+                                 lines[(nl - rshown + k) % 10]);
                 }
-                fclose(jf);
-                int shown = nl < 10 ? nl : 10;
-                for (int k = 0; k < shown; k++)
-                    DrawText(lines[(nl - shown + k) % 10], 24, ry2 + k * 16, 10,
-                             (Color){ 170, 178, 195, 255 });
-                if (!nl) DrawText("none yet - get outside", 24, ry2, 10,
-                                  (Color){ 100, 106, 120, 255 });
-            } else {
-                DrawText("none yet - get outside", 24, ry2, 10, (Color){ 100, 106, 120, 255 });
             }
+            for (int k = 0; k < rshown; k++)
+                DrawText(rlines[k], 24, ry2 + k * 16, 10, (Color){ 170, 178, 195, 255 });
+            if (!rshown)
+                DrawText("none yet - get outside", 24, ry2, 10,
+                         (Color){ 100, 106, 120, 255 });
 
             if (ui_button((Rectangle){ 24, (float)GetScreenHeight() - 48, 140, 36 }, "Back"))
                 back = true;

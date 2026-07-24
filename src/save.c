@@ -1,4 +1,5 @@
 #include "save.h"
+#include "optics.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -6,7 +7,7 @@
 void save_defaults(Save *s, double now_jd) {
     memset(s, 0, sizeof *s);
     s->today = (long)now_jd;
-    s->owned_scopes = 1u << 12;             // just your eyes and a planisphere
+    s->owned_scopes = SCOPE_MASK_EYE;       // just your eyes and a planisphere
     s->owned_eps = (1u << 1) | (1u << 2);   // (come bundled with a first scope)
     s->owned_filters = 1u << 0;             // "none"
     s->world_seed = (unsigned)s->today * 2654435761u;
@@ -65,26 +66,7 @@ void save_write(const Save *s, const char *path) {
     fclose(f);
 }
 
-bool save_is_learned(const Save *s, const char *con) {
-    const char *p = s->learned;
-    size_t n = strlen(con);
-    while ((p = strstr(p, con)) != NULL) {
-        bool start = p == s->learned || p[-1] == ',';
-        bool end = p[n] == 0 || p[n] == ',';
-        if (start && end) return true;
-        p += n;
-    }
-    return false;
-}
-
-void save_learn(Save *s, const char *con) {
-    if (save_is_learned(s, con)) return;
-    size_t len = strlen(s->learned);
-    if (len + strlen(con) + 2 >= sizeof s->learned) return;
-    if (len) strcat(s->learned, ",");
-    strcat(s->learned, con);
-}
-
+// token-in-comma-list search shared by learned/targets
 static bool list_has(const char *list, const char *id) {
     const char *p = list;
     size_t n = strlen(id);
@@ -95,6 +77,18 @@ static bool list_has(const char *list, const char *id) {
         p += n;
     }
     return false;
+}
+
+bool save_is_learned(const Save *s, const char *con) {
+    return list_has(s->learned, con);
+}
+
+void save_learn(Save *s, const char *con) {
+    if (save_is_learned(s, con)) return;
+    size_t len = strlen(s->learned);
+    if (len + strlen(con) + 2 >= sizeof s->learned) return;
+    if (len) strcat(s->learned, ",");
+    strcat(s->learned, con);
 }
 
 bool save_has_target(const Save *s, const char *id) {

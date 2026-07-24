@@ -5,8 +5,7 @@
 #include "optics.h"
 #include <stdbool.h>
 
-// Observation log + RP (SPEC 6). Persists to observations.csv next to
-// settings.cfg; the full save system arrives in M3.
+// Observation log + RP (SPEC 6): the append-only ledger of everything seen.
 //
 // Multiple objects sharing the eyepiece field accrue dwell simultaneously —
 // each tracked target has its own clock and its own Log action.
