@@ -10,7 +10,7 @@ void save_defaults(Save *s, double now_jd) {
     s->owned_eps = (1u << 1) | (1u << 2);   // (come bundled with a first scope)
     s->owned_filters = 1u << 0;             // "none"
     s->world_seed = (unsigned)s->today * 2654435761u;
-    snprintf(s->site, sizeof s->site, "Riggsbee Observatory");
+    snprintf(s->site, sizeof s->site, "GHRO");
     s->lat = 34.696;
     s->lon = -80.537;
     s->bortle = 4;

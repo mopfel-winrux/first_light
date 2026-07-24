@@ -399,7 +399,7 @@ int game_run(Config *cfg, Catalog *cat) {
     char ng_site[28], ng_lat[12], ng_lon[12];
     int ng_bortle = 4, ng_kit = 0, ng_focus = -1;
     bool ng_confirm = false;
-    snprintf(ng_site, sizeof ng_site, "Riggsbee Observatory");
+    snprintf(ng_site, sizeof ng_site, "GHRO");
     snprintf(ng_lat, sizeof ng_lat, "34.696");
     snprintf(ng_lon, sizeof ng_lon, "-80.537");
     ChartView menu_sky;
@@ -537,7 +537,7 @@ int game_run(Config *cfg, Catalog *cat) {
                      (Color){ 150, 158, 175, 255 });
 
             struct { const char *name; const char *la, *lo; int b; } presets[] = {
-                { "Riggsbee Observatory", "34.696", "-80.537", 4 },
+                { "GHRO", "34.696", "-80.537", 4 },
                 { "Suburban backyard", "40.0", "-75.2", 6 },
                 { "City balcony", "40.75", "-74.0", 8 },
             };
