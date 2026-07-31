@@ -9,6 +9,7 @@ typedef struct {
     double longitude;           // deg, +E
     int home_bortle;            // 1..9, live-adjustable
     int darksite_bortle;        // club dark-site sky quality
+    int darksite_cost_rp;       // dark-site trip cost per night (fuel money)
     double time_scale_chart;    // sim seconds per real second in chart view
     double time_scale_eyepiece; // ... in eyepiece view (1 = real time)
     int window_w, window_h;

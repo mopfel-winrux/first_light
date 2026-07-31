@@ -474,7 +474,8 @@ int game_run(Config *cfg, Catalog *cat) {
     double jd = 0, night_end = 0;
     Weather wx = { 0 };
     double chart_speed = cfg->time_scale_chart;
-    int observe_mode = 0;      // 0 home, 1 dark site, 2 club scope night
+    int observe_mode = 0;      // 0 home, 1 dark site
+    int arrive_opt = 0;        // 13.2: 0 sunset, 1 22:00, 2 01:00, 3 04:00
     float session_bortle = (float)cfg->home_bortle;
     unsigned session_scopes = sv.owned_scopes;
     // meteor shower streaks
@@ -505,6 +506,7 @@ int game_run(Config *cfg, Catalog *cat) {
     bool autosession = getenv("STARGAZER_AUTOSESSION") != NULL;
     if (getenv("STARGAZER_JOURNAL")) screen = SCR_JOURNAL;
     if (autosession) screen = SCR_CALENDAR;
+    if (getenv("STARGAZER_CALENDAR")) screen = SCR_CALENDAR; // stay for shots
     if (getenv("STARGAZER_MENU_SHOT")) screen = SCR_MENU;
     const char *env_trace = getenv("STARGAZER_TRACE");
     if (env_trace) {
@@ -820,6 +822,10 @@ int game_run(Config *cfg, Catalog *cat) {
             // ---------- input (keyboard mirrors of the buttons) ----------
             bool do_observe = IsKeyPressed(KEY_ENTER) || autosession;
             autosession = false;
+            if (do_observe) observe_mode = 0; // keyboard observe = from home
+            // a booking you skipped past has lapsed
+            if (sv.club_booked_night && sv.club_booked_night < sv.today)
+                sv.club_booked_night = 0;
             bool do_shop = IsKeyPressed(KEY_S);
             bool do_quit = false;
             if (IsKeyPressed(KEY_RIGHT)) { sel = (sel + 1) % 28; skip_confirm = false; }
@@ -841,6 +847,52 @@ int game_run(Config *cfg, Catalog *cat) {
                                 sv.site[0] ? sv.site : "observer",
                                 y0, mo0, d0, rp_avail), 24, 20, 20, RAYWHITE);
             DrawText("click a night to plan it", 24, 46, 12, (Color){ 140, 150, 170, 255 });
+
+            // event badges + almanac (13.6), recomputed when the month scrolls
+            static long badge_day = -1;
+            static unsigned char badge[28]; // 1 shower, 2 peak, 4 comet, 8 ISS
+            static char alm_shower[48], alm_comet[40], alm_moon[24];
+            if (badge_day != sv.today) {
+                badge_day = sv.today;
+                for (int i = 0; i < 28; i++) {
+                    bool pk;
+                    badge[i] = 0;
+                    if (events_shower_on_night(sv.today + i, &pk))
+                        badge[i] |= pk ? 3 : 1;
+                    if (events_comet_on_night(sv.today + i, NULL, 0, NULL))
+                        badge[i] |= 4;
+                    if (events_iss_on_night(sv.today + i)) badge[i] |= 8;
+                }
+                int ay2, am2, ad2, ah2, ai2, as2;
+                snprintf(alm_shower, sizeof alm_shower, "none soon");
+                for (int k = 0; k < 366; k++) {
+                    bool pk;
+                    const Shower *sh = events_shower_on_night(sv.today + k, &pk);
+                    if (!sh || !pk) continue;
+                    // display the peak night's calendar-cell date
+                    astro_jd_to_civil(sv.today + k + 0.17, &ay2, &am2, &ad2,
+                                      &ah2, &ai2, &as2);
+                    snprintf(alm_shower, sizeof alm_shower, "%s %d/%d (ZHR %.0f)",
+                             sh->name, am2, ad2, sh->zhr);
+                    break;
+                }
+                char cid[16];
+                float cmag;
+                if (events_comet_on_night(sv.today, cid, sizeof cid, &cmag))
+                    snprintf(alm_comet, sizeof alm_comet, "%s at mag %.1f", cid, cmag);
+                else
+                    snprintf(alm_comet, sizeof alm_comet, "none in the sky");
+                double bestfr = 2.0;
+                long bestd = sv.today;
+                for (int k = 0; k < 31; k++) { // nightly illumination minimum
+                    double fr2;
+                    bool wax2;
+                    astro_moon_phase(sv.today + k + 0.35, &fr2, &wax2);
+                    if (fr2 < bestfr) { bestfr = fr2; bestd = sv.today + k; }
+                }
+                astro_jd_to_civil(bestd + 0.17, &ay2, &am2, &ad2, &ah2, &ai2, &as2);
+                snprintf(alm_moon, sizeof alm_moon, "new moon %d/%d", am2, ad2);
+            }
 
             int cw = (GetScreenWidth() - 48 - 300) / 7;
             int ch = 92;
@@ -880,6 +932,37 @@ int game_run(Config *cfg, Catalog *cat) {
                 }
                 if (i == 0)
                     DrawText("TONIGHT", cx + 8, cy + ch - 24, 10, (Color){ 220, 90, 70, 255 });
+                else if (day == sv.club_booked_night)
+                    DrawText("CLUB", cx + 8, cy + ch - 24, 10, (Color){ 120, 180, 130, 230 });
+                if (badge[i]) { // event glyphs, bottom-right corner (13.6)
+                    int bx3 = cx + cw - 16;
+                    if (badge[i] & 8) {
+                        DrawText("i", bx3, cy + ch - 22, 10, (Color){ 150, 150, 130, 210 });
+                        bx3 -= 10;
+                    }
+                    if (badge[i] & 4) {
+                        DrawText("c", bx3, cy + ch - 22, 10, (Color){ 110, 165, 155, 220 });
+                        bx3 -= 10;
+                    }
+                    if (badge[i] & 1)
+                        DrawText("*", bx3, cy + ch - 20, 12,
+                                 (badge[i] & 2) ? (Color){ 225, 185, 105, 255 }
+                                                : (Color){ 165, 140, 90, 190 });
+                }
+            }
+
+            // legend + THIS MONTH almanac strip under the grid (13.6)
+            {
+                int gy2 = 76 + 4 * ch;
+                DrawText("* meteor peak (+-1 night, bright = the peak)   "
+                         "c comet in the sky   i ISS pass   CLUB booked night",
+                         24, gy2 + 2, 10, (Color){ 110, 118, 135, 255 });
+                DrawText("THIS MONTH", 24, gy2 + 22, 10, (Color){ 150, 158, 175, 255 });
+                DrawText(TextFormat("next shower peak: %s", alm_shower),
+                         24, gy2 + 38, 12, (Color){ 200, 175, 110, 255 });
+                DrawText(TextFormat("comet: %s", alm_comet),
+                         360, gy2 + 38, 12, (Color){ 130, 190, 180, 255 });
+                DrawText(alm_moon, 660, gy2 + 38, 12, (Color){ 170, 178, 195, 255 });
             }
 
             // right panel: selected night detail
@@ -926,28 +1009,83 @@ int game_run(Config *cfg, Catalog *cat) {
                      px + 12, 234, 10, (Color){ 140, 148, 165, 255 });
 
             // panel buttons
-            if (ui_button((Rectangle){ (float)(px + 12), 262, 242, 34 },
-                          sel == 0 ? "Observe tonight"
+            if (ui_button((Rectangle){ (float)(px + 12), 262, 242, 30 },
+                          sel == 0 ? (sv.club_booked_night == sv.today
+                                          ? "Observe tonight (club)"
+                                          : "Observe tonight")
                                    : TextFormat("Skip ahead & observe (+%d)", sel))) {
                 do_observe = true;
                 observe_mode = 0;
             }
+            { // arrival-time picker (13.2)
+                static const char *ARR[4] = { "sunset", "22:00", "01:00", "04:00" };
+                for (int a = 0; a < 4; a++)
+                    if (ui_button((Rectangle){ (float)(px + 12 + a * 62), 296, 56, 20 },
+                                  a == arrive_opt ? TextFormat("[%s]", ARR[a])
+                                                  : ARR[a]))
+                        arrive_opt = a;
+            }
             if (ACC_HAS(sv.owned_acc, ACC_MEMBERSHIP)) { // member: alternate venues
-                if (ui_button((Rectangle){ (float)(px + 12), 380, 116, 30 },
-                              "Dark-site trip")) {
-                    do_observe = true;
-                    observe_mode = 1;
+                bool ds_ok = rp_avail >= cfg->darksite_cost_rp;
+                if (ui_button((Rectangle){ (float)(px + 12), 388, 116, 28 },
+                              TextFormat(ds_ok ? "Dark site -%d RP"
+                                               : "Dark site (%d RP)",
+                                         cfg->darksite_cost_rp))) {
+                    if (ds_ok) {
+                        do_observe = true;
+                        observe_mode = 1;
+                    } else {
+                        snprintf(toast, sizeof toast,
+                                 "The dark-site trip costs %d RP - not enough",
+                                 cfg->darksite_cost_rp);
+                        toast_t = 3;
+                    }
                 }
-                if (ui_button((Rectangle){ (float)(px + 138), 380, 116, 30 },
-                              "Club scope night")) {
-                    do_observe = true;
-                    observe_mode = 2;
+                // club scope bookings (13.5): >=2 nights out, 2 per 30 nights,
+                // availability rolled at booking time
+                if (sv.club_booked_night == sv.today) {
+                    DrawText("club night: TONIGHT", px + 138, 397, 10,
+                             (Color){ 130, 190, 130, 255 });
+                } else if (sv.club_booked_night > sv.today) {
+                    int bmm, bdd;
+                    astro_jd_to_civil(sv.club_booked_night + 0.17, &yy, &bmm, &bdd,
+                                      &hh, &mi, &ss);
+                    DrawText(TextFormat("club: booked %d/%d", bmm, bdd),
+                             px + 138, 397, 10, (Color){ 130, 190, 130, 255 });
+                } else {
+                    int lead = sv.club_voucher ? 1 : 2;
+                    int quota = (sv.club_book1 && sv.club_book1 > day - 30)
+                              + (sv.club_book2 && sv.club_book2 > day - 30);
+                    if (sel < lead)
+                        DrawText(TextFormat("club: book %d+ nights out", lead),
+                                 px + 138, 397, 10, (Color){ 110, 116, 130, 255 });
+                    else if (quota >= 2)
+                        DrawText("club: quota used (2/30)", px + 138, 397, 10,
+                                 (Color){ 110, 116, 130, 255 });
+                    else if (ui_button((Rectangle){ (float)(px + 138), 388, 116, 28 },
+                                       sv.club_voucher ? "Book club (voucher)"
+                                                       : "Book club scope")) {
+                        if ((fl_hash2((unsigned)day, sv.world_seed ^ 0xC1u) & 0xFF)
+                            < 178) {
+                            sv.club_booked_night = day;
+                            sv.club_book2 = sv.club_book1;
+                            sv.club_book1 = day;
+                            sv.club_voucher = 0;
+                            save_write(&sv, save_path);
+                            snprintf(toast, sizeof toast,
+                                     "Club slot confirmed for %d/%d", mm, dd);
+                        } else {
+                            snprintf(toast, sizeof toast,
+                                     "No club slots free that night");
+                        }
+                        toast_t = 4;
+                    }
                 }
             }
-            if (ui_button((Rectangle){ (float)(px + 12), 304, 116, 30 }, "Shop"))
+            if (ui_button((Rectangle){ (float)(px + 12), 320, 116, 30 }, "Shop"))
                 do_shop = true;
-            bool do_journal = ui_button((Rectangle){ (float)(px + 138), 304, 116, 30 }, "Journal");
-            if (ui_button((Rectangle){ (float)(px + 12), 342, 242, 30 }, "Save & menu"))
+            bool do_journal = ui_button((Rectangle){ (float)(px + 138), 320, 116, 30 }, "Journal");
+            if (ui_button((Rectangle){ (float)(px + 12), 354, 242, 30 }, "Save & menu"))
                 do_quit = true;
 
             {
@@ -959,6 +1097,11 @@ int game_run(Config *cfg, Catalog *cat) {
                     DrawText(step, 24, GetScreenHeight() - 58, 12,
                              (Color){ 235, 210, 140, 255 });
                 }
+            }
+            if (toast_t > 0) {
+                toast_t -= GetFrameTime();
+                DrawText(toast, (GetScreenWidth() - MeasureText(toast, 14)) / 2,
+                         GetScreenHeight() - 84, 14, (Color){ 235, 210, 140, 255 });
             }
             if (skip_confirm) {
                 DrawText(TextFormat("Skip %d night%s? They can't be revisited.",
@@ -991,27 +1134,38 @@ int game_run(Config *cfg, Catalog *cat) {
                     session_scopes = sv.owned_scopes;
                     met_seen = 0;
                     if (observe_mode == 1) {
+                        sv.rp_spent += cfg->darksite_cost_rp; // fuel money (13.5)
                         session_bortle = (float)cfg->darksite_bortle;
                         snprintf(toast, sizeof toast,
-                                 "Dark-site trip: Bortle %d skies tonight",
-                                 cfg->darksite_bortle);
+                                 "Dark-site trip (-%d RP): Bortle %d skies tonight",
+                                 cfg->darksite_cost_rp, cfg->darksite_bortle);
                         toast_t = 4;
-                    } else if (observe_mode == 2) {
-                        if ((fl_hash2((unsigned)night, sv.world_seed ^ 0xC1u) & 0xFF) < 178) {
-                            session_scopes |= optics_club_mask();
+                    }
+                    if (sv.club_booked_night == night) { // booked night (13.5)
+                        sv.club_booked_night = 0;
+                        session_scopes |= optics_club_mask();
+                        if (wx.cloud >= 0.6f) {
+                            sv.club_voucher = 1;
+                            snprintf(toast, sizeof toast,
+                                     "Clouded out at the club - rain-check "
+                                     "voucher for your next booking");
+                        } else {
                             snprintf(toast, sizeof toast,
                                      "The club domes are yours tonight! "
                                      "Find them in the scope switcher.");
-                        } else {
-                            snprintf(toast, sizeof toast,
-                                     "Club scopes reserved tonight - your gear it is");
                         }
                         toast_t = 7;
                     }
                     double noon = night + 0.17; // ~local noon in JD terms
                     double sunset = sun_cross(noon, noon + 0.5, -0.5, cfg);
                     night_end = sun_cross(night + 0.6, night + 1.1, -5.0, cfg);
-                    jd = sunset - 15.0 / 1440.0;
+                    // arrival time (13.2): sunset-15min, or a late start —
+                    // clamped inside [sunset-15min, night_end]
+                    static const double ARRIVE_HRS[4] = { 0, 10.0, 13.0, 16.0 };
+                    jd = arrive_opt == 0 ? sunset - 15.0 / 1440.0
+                                         : noon + ARRIVE_HRS[arrive_opt] / 24.0;
+                    if (jd < sunset - 15.0 / 1440.0) jd = sunset - 15.0 / 1440.0;
+                    if (jd > night_end) jd = night_end;
                     chart_speed = cfg->time_scale_chart;
                     in_eyepiece = false;
                     goto_open = false;
@@ -1165,7 +1319,8 @@ int game_run(Config *cfg, Catalog *cat) {
                                    sol0[0].ra, sol0[0].dec, &moon_alt, &moon_az);
             float cloud_now = weather_cloud_at(&wx, sv.today, sv.world_seed, jd);
             static float cloud_prev = 0;
-            if (cloud_prev <= 0.5f && cloud_now > 0.5f) {
+            // don't stomp an active toast (e.g. the rain-check voucher note)
+            if (cloud_prev <= 0.5f && cloud_now > 0.5f && toast_t <= 0) {
                 snprintf(toast, sizeof toast, "Clouds rolling in...");
                 toast_t = 5;
             } else if (cloud_prev > 0.5f && cloud_now <= 0.5f && cloud_prev > 0) {

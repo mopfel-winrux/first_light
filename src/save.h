@@ -31,6 +31,10 @@ typedef struct {
     char site[28];          // observer site name
     double lat, lon;        // observer location (site defaults if 0/0)
     int bortle;             // home sky (0 = use settings.cfg)
+    // club scope bookings (SPEC 13.5) — old saves default to none
+    long club_booked_night; // confirmed booking's night (0 = none)
+    int club_voucher;       // rain-check: next booking waives the 2-night lead
+    long club_book1, club_book2; // last two booking nights (30-night quota)
 } Save;
 
 void save_defaults(Save *s, double now_jd);

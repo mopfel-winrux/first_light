@@ -82,6 +82,35 @@ const Dso *events_comet(double jd) {
     return comet_on ? &comet : NULL;
 }
 
+const Shower *events_shower_on_night(long night, bool *is_peak) {
+    // date convention matches events_weather_insurance (night + 0.5), so the
+    // badged peak night is exactly the insured one
+    static const int offs[3] = { 0, -1, 1 }; // prefer the peak itself
+    int y, mo, d, h, mi, s;
+    for (int k = 0; k < 3; k++) {
+        astro_jd_to_civil(night + offs[k] + 0.5, &y, &mo, &d, &h, &mi, &s);
+        for (int i = 0; i < NSHOWERS; i++)
+            if (SHOWERS[i].month == mo && SHOWERS[i].day == d) {
+                if (is_peak) *is_peak = offs[k] == 0;
+                return &SHOWERS[i];
+            }
+    }
+    if (is_peak) *is_peak = false;
+    return NULL;
+}
+
+bool events_comet_on_night(long night, char *id, int idcap, float *mag) {
+    const Dso *c = events_comet(night + 0.6);
+    if (!c || c->mag > 9.0f) return false;
+    if (id) snprintf(id, (size_t)idcap, "%s", c->id);
+    if (mag) *mag = c->mag;
+    return true;
+}
+
+bool events_iss_on_night(long night) {
+    return events_iss_pass(night, NULL, NULL, NULL, NULL, NULL);
+}
+
 bool events_iss_pass(long night, double *start_jd, double *dur_days,
                      float *az0, float *sweep, float *peak_alt) {
     unsigned h = fl_hash2((unsigned)night, g_seed ^ 0x155u);
