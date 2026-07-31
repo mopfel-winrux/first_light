@@ -7,3 +7,4 @@ observations*.csv
 *.png
 !docs/screenshots/*.png
 settings.cfg
+.claude/

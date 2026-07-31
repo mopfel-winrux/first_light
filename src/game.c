@@ -28,7 +28,7 @@
 #define GAME_VERSION "demo 0.9"
 
 typedef enum { SCR_MENU, SCR_NEWGAME, SCR_SETTINGS, SCR_CALENDAR, SCR_ALIGN,
-               SCR_SESSION, SCR_SHOP, SCR_JOURNAL, SCR_TRACE } Screen;
+               SCR_SESSION, SCR_SUMMARY, SCR_SHOP, SCR_JOURNAL, SCR_TRACE } Screen;
 
 typedef enum { IT_SCOPE, IT_EP, IT_FILTER, IT_MOUNT, IT_ACC } ItemKind;
 typedef struct {
@@ -117,6 +117,42 @@ static double sun_cross(double t0, double t1, double alt_deg, const Config *cfg)
         prev = t; prev_alt = alt;
     }
     return t1;
+}
+
+// First moonrise (moon altitude crossing 0 going up) in [t0,t1], or 0 if none.
+static double moon_rise_time(double t0, double t1, const Config *cfg) {
+    double prev = t0, prev_alt = 1e9;
+    for (double t = t0; t <= t1; t += 4.0 / 1440.0) {
+        double ra, dec, alt, az;
+        astro_moon_radec(t, &ra, &dec);
+        astro_altaz_from_j2000(t, cfg->longitude, cfg->latitude, ra, dec, &alt, &az);
+        if (prev_alt < 1e8 && prev_alt < 0 && alt >= 0) {
+            double a = prev, b = t;
+            for (int k = 0; k < 12; k++) {
+                double m = (a + b) * 0.5;
+                astro_moon_radec(m, &ra, &dec);
+                astro_altaz_from_j2000(m, cfg->longitude, cfg->latitude,
+                                       ra, dec, &alt, &az);
+                if (alt < 0) a = m; else b = m;
+            }
+            return (a + b) * 0.5;
+        }
+        prev = t; prev_alt = alt;
+    }
+    return 0;
+}
+
+static void fmt_dur(double days, char *buf, int cap) {
+    int mins = (int)(days * 1440.0 + 0.5);
+    if (mins < 0) mins = 0;
+    snprintf(buf, cap, "%d:%02d", mins / 60, mins % 60);
+}
+
+// Was `id` already in the journal before this session? (n0 = nlogged snapshot)
+static bool logged_before(const Journal *j, int n0, const char *id) {
+    for (int i = 0; i < n0 && i < j->nlogged; i++)
+        if (!strcmp(j->logged_ids[i], id)) return true;
+    return false;
 }
 
 static void fmt_time(double jd, const Config *cfg, char *buf, int cap) {
@@ -494,6 +530,17 @@ int game_run(Config *cfg, Catalog *cat) {
     // transient message
     char toast[96] = { 0 };
     float toast_t = 0;
+    // per-night countdowns (13.3) + dawn summary card (13.7)
+    long sess_night = -1;
+    int sess_slot = -1;
+    double sess_dark0 = 0, sess_dark1 = 0, sess_moonrise = 0;
+    long sess_csv0 = 0;
+    int sess_nlog0 = 0, sess_learn0 = 0;
+    struct { char id[16]; long rp; bool first; } sum_rows[24];
+    int sum_nrows = 0, sum_traced = 0;
+    long sum_rp = 0, sum_bonus = 0, sum_best_rp = 0;
+    char sum_best[16] = { 0 };
+    double sum_dark_used = 0, sum_dark_avail = 0;
     // constellation trace mini-game state
     int trace_con = -1;
     float tn_x[48], tn_y[48];          // node screen coords
@@ -507,6 +554,7 @@ int game_run(Config *cfg, Catalog *cat) {
 
     const char *shot = getenv("STARGAZER_SHOT");
     bool autosession = getenv("STARGAZER_AUTOSESSION") != NULL;
+    bool autoend = getenv("STARGAZER_AUTOEND") != NULL; // session -> summary
     if (getenv("STARGAZER_JOURNAL")) screen = SCR_JOURNAL;
     if (autosession) screen = SCR_CALENDAR;
     if (getenv("STARGAZER_CALENDAR")) screen = SCR_CALENDAR; // stay for shots
@@ -783,7 +831,10 @@ int game_run(Config *cfg, Catalog *cat) {
                 if (ui_button((Rectangle){ 470, (float)sy2, 28, 24 }, "+")) { inc; ch3 = true; } \
                 sy2 += 34; } while (0)
             SROW("chart time speed", TextFormat("%.0fx", cfg->time_scale_chart),
-                 { if (cfg->time_scale_chart > 15) cfg->time_scale_chart /= 2; },
+                 { // never below the chart-speed floor (SPEC 13.3)
+                   if (cfg->time_scale_chart / 2 >= cfg->time_scale_chart_min)
+                       cfg->time_scale_chart /= 2;
+                   else cfg->time_scale_chart = cfg->time_scale_chart_min; },
                  { if (cfg->time_scale_chart < 240) cfg->time_scale_chart *= 2; });
             SROW("observation dwell (sim s)", TextFormat("%.0f", cfg->log_dwell_seconds),
                  { if (cfg->log_dwell_seconds > 5) cfg->log_dwell_seconds -= 5; },
@@ -1291,6 +1342,33 @@ int game_run(Config *cfg, Catalog *cat) {
         } else if (screen == SCR_SESSION) {
             mount_update(&mnt, jd, cfg->longitude, cfg->latitude);
 
+            if (sess_night != sv.today || sess_slot != slot) {
+                // first frame of tonight's session: fix the dark window,
+                // moonrise, and the ledger snapshots the dawn summary diffs
+                sess_night = sv.today;
+                sess_slot = slot;
+                double noon2 = sv.today + 0.17;
+                sess_dark0 = sun_cross(noon2, noon2 + 0.6, -18.0, cfg);
+                sess_dark1 = sun_cross(sess_dark0 + 0.02, sv.today + 1.1, -18.0, cfg);
+                double mid = (sess_dark0 + sess_dark1) * 0.5, mra, mdec, malt, maz;
+                astro_sun_radec(mid, &mra, &mdec);
+                astro_altaz_from_j2000(mid, cfg->longitude, cfg->latitude,
+                                       mra, mdec, &malt, &maz);
+                if (malt > -18.0) sess_dark0 = sess_dark1 = 0; // no astro dark
+                sess_moonrise = moon_rise_time(jd, night_end, cfg);
+                sess_nlog0 = journal.nlogged;
+                sess_learn0 = 0;
+                for (int ci = 0; ci < cat->ncons && ci < 128; ci++)
+                    if (con_learned[ci]) sess_learn0++;
+                sess_csv0 = 0;
+                FILE *cf = fopen(obs_path, "rb");
+                if (cf) {
+                    fseek(cf, 0, SEEK_END);
+                    sess_csv0 = ftell(cf);
+                    fclose(cf);
+                }
+            }
+
             if (IsKeyPressed(KEY_TAB)) in_eyepiece = !in_eyepiece;
             if (IsKeyPressed(KEY_ESCAPE) && in_eyepiece) in_eyepiece = false;
             if (IsKeyPressed(KEY_E)) {
@@ -1316,9 +1394,12 @@ int game_run(Config *cfg, Catalog *cat) {
             if (in_eyepiece) {
                 speed = cfg->time_scale_eyepiece;
             } else {
-                if (IsKeyPressed(KEY_ONE)) chart_speed = 1.0;
+                // chart time never runs slower than the floor (SPEC 13.3)
+                if (IsKeyPressed(KEY_ONE)) chart_speed = cfg->time_scale_chart_min;
                 if (IsKeyPressed(KEY_TWO)) chart_speed = cfg->time_scale_chart;
                 if (IsKeyPressed(KEY_THREE)) chart_speed = 600.0;
+                if (chart_speed < cfg->time_scale_chart_min)
+                    chart_speed = cfg->time_scale_chart_min;
                 speed = chart_speed;
             }
             double sim_dt = paused ? 0 : GetFrameTime() * speed;
@@ -1355,6 +1436,7 @@ int game_run(Config *cfg, Catalog *cat) {
             Optics optics = optics_derive(&gear, cfg->realistic_orientation);
 
             bool over = jd >= night_end;
+            if (autoend && frame > 12) over = true;
 
             BeginDrawing();
             if (in_eyepiece) {
@@ -1453,12 +1535,13 @@ int game_run(Config *cfg, Catalog *cat) {
                 float bx = 10, by = (float)GetScreenHeight() - 44;
                 if (ui_button((Rectangle){ bx, by, 96, 34 }, "Eyepiece")) in_eyepiece = true;
                 bx += 104;
-                double spds[3] = { 1.0, cfg->time_scale_chart, 600.0 };
-                const char *slbl[3] = { "1x", "30x", "600x" };
+                double spds[3] = { cfg->time_scale_chart_min,
+                                   fmax(cfg->time_scale_chart,
+                                        cfg->time_scale_chart_min), 600.0 };
                 for (int i = 0; i < 3; i++) {
                     bool on = fabs(chart_speed - spds[i]) < 0.5;
                     if (ui_button((Rectangle){ bx, by, 52, 34 },
-                                  on ? TextFormat("[%s]", slbl[i]) : slbl[i]))
+                                  TextFormat(on ? "[%.0fx]" : "%.0fx", spds[i])))
                         chart_speed = spds[i];
                     bx += 58;
                 }
@@ -1667,6 +1750,31 @@ int game_run(Config *cfg, Catalog *cat) {
                          session_bortle < (float)cfg->home_bortle)
                     DrawText(TextFormat("DARK SITE - Bortle %.0f skies", session_bortle),
                              GetScreenWidth() - 320, 60, 12, (Color){ 140, 200, 150, 255 });
+                // the night is a budget you can see draining (SPEC 13.3)
+                if (sess_dark1 > 0) {
+                    char hm[12];
+                    int hy = 78;
+                    if (sun_alt < -18.0 && jd < sess_dark1) {
+                        fmt_dur(sess_dark1 - jd, hm, sizeof hm);
+                        DrawText(TextFormat("DARK REMAINING %s", hm),
+                                 GetScreenWidth() - 200, hy, 12,
+                                 (Color){ 170, 178, 195, 255 });
+                        hy += 16;
+                    } else if (jd < sess_dark0) {
+                        fmt_dur(sess_dark0 - jd, hm, sizeof hm);
+                        DrawText(TextFormat("DARK IN %s", hm),
+                                 GetScreenWidth() - 200, hy, 12,
+                                 (Color){ 170, 178, 195, 255 });
+                        hy += 16;
+                    }
+                    if (moon_alt < 0 && sess_moonrise > jd &&
+                        sess_moonrise < sess_dark1) {
+                        fmt_dur(sess_moonrise - jd, hm, sizeof hm);
+                        DrawText(TextFormat("moon rises in %s", hm),
+                                 GetScreenWidth() - 200, hy, 12,
+                                 (Color){ 200, 190, 150, 255 });
+                    }
+                }
             }
             if (goto_open && !in_eyepiece) {
                 int gx = GetScreenWidth() / 2 - 180, gy = GetScreenHeight() / 2 - 70;
@@ -1729,11 +1837,133 @@ int game_run(Config *cfg, Catalog *cat) {
             EndDrawing();
 
             if (over) {
+                // dawn summary (SPEC 13.7): diff the ledger against the
+                // session-start snapshots, then settle the streak bonus
+                long night = sv.today;
+                sum_nrows = 0;
+                sum_best_rp = 0;
+                sum_best[0] = 0;
+                sum_rp = 0;
+                FILE *cf = fopen(obs_path, "r");
+                if (cf) {
+                    fseek(cf, sess_csv0, SEEK_SET);
+                    char ln[256];
+                    while (fgets(ln, sizeof ln, cf)) {
+                        char oid[16];
+                        long orp;
+                        if (sscanf(ln, "%*[^,],%15[^,],%ld", oid, &orp) != 2)
+                            continue;
+                        sum_rp += orp;
+                        bool is_con = false;
+                        for (int ci = 0; ci < cat->ncons && !is_con; ci++)
+                            if (!strcmp(cat->cons[ci].con, oid)) is_con = true;
+                        if (is_con) continue; // traces get their own line
+                        if (orp > sum_best_rp) {
+                            sum_best_rp = orp;
+                            snprintf(sum_best, sizeof sum_best, "%s", oid);
+                        }
+                        if (sum_nrows < 24) {
+                            snprintf(sum_rows[sum_nrows].id, 16, "%s", oid);
+                            sum_rows[sum_nrows].rp = orp;
+                            sum_rows[sum_nrows].first =
+                                !logged_before(&journal, sess_nlog0, oid);
+                            sum_nrows++;
+                        }
+                    }
+                    fclose(cf);
+                }
+                sum_traced = -sess_learn0;
+                for (int ci = 0; ci < cat->ncons && ci < 128; ci++)
+                    if (con_learned[ci]) sum_traced++;
+                sum_dark_used = sum_dark_avail = 0;
+                if (sess_dark1 > sess_dark0) {
+                    double aend = sess_dark1 < night_end ? sess_dark1 : night_end;
+                    sum_dark_avail = fmax(0, aend - sess_dark0);
+                    sum_dark_used = fmax(0, fmin(jd, aend) - sess_dark0);
+                }
+                // any observed night extends the streak; gaps reset it
+                if (sv.last_night == night - 1) sv.streak += 1;
+                else if (sv.last_night != night || sv.streak < 1) sv.streak = 1;
+                sv.last_night = night;
+                sum_bonus = 0;
+                int sn2 = sv.streak > 10 ? 10 : sv.streak;
+                long b = (long)(sum_rp * sn2 * cfg->streak_bonus_pct / 100.0);
+                if (b > 0) {
+                    char bid[20];
+                    snprintf(bid, sizeof bid, "streak-N%ld", night);
+                    sum_bonus = journal_award(&journal, jd, bid, b, "streak bonus");
+                }
+                screen = SCR_SUMMARY;
+            }
+
+        } else if (screen == SCR_SUMMARY) {
+            // dawn summary card (SPEC 13.7): tonight at a glance
+            BeginDrawing();
+            ui_frame_start();
+            ClearBackground((Color){ 14, 16, 22, 255 });
+            DrawText("DAWN", 24, 20, 20, RAYWHITE);
+            int yy, mm, dd, hh, mi, ss;
+            astro_jd_to_civil(sv.today + 0.17, &yy, &mm, &dd, &hh, &mi, &ss);
+            DrawText(TextFormat("the night of %04d-%02d-%02d is over", yy, mm, dd),
+                     24, 48, 12, (Color){ 150, 158, 175, 255 });
+
+            int ly = 92;
+            DrawText(TextFormat("OBJECTS LOGGED: %d", sum_nrows), 24, ly, 12,
+                     (Color){ 150, 158, 175, 255 });
+            ly += 20;
+            if (sum_nrows == 0)
+                DrawText("nothing logged - some nights are like that", 24, ly, 12,
+                         (Color){ 120, 126, 140, 255 });
+            for (int i = 0; i < sum_nrows; i++) {
+                DrawText(sum_rows[i].id, 24, ly, 12, RAYWHITE);
+                DrawText(TextFormat("+%ld RP", sum_rows[i].rp), 130, ly, 12,
+                         (Color){ 170, 178, 195, 255 });
+                if (sum_rows[i].first)
+                    DrawText("FIRST", 220, ly, 12, (Color){ 235, 210, 140, 255 });
+                ly += 17;
+            }
+
+            int rx = 420, ry = 92;
+            DrawText(TextFormat("RP earned tonight: %ld", sum_rp + sum_bonus),
+                     rx, ry, 14, (Color){ 235, 210, 140, 255 });
+            ry += 24;
+            if (sum_bonus > 0) {
+                DrawText(TextFormat("includes streak bonus +%ld RP (%d nights)",
+                                    sum_bonus, sv.streak), rx, ry, 12,
+                         (Color){ 160, 210, 160, 255 });
+                ry += 20;
+            }
+            if (sum_best[0]) {
+                DrawText(TextFormat("best catch: %s (+%ld RP)", sum_best,
+                                    sum_best_rp), rx, ry, 12, RAYWHITE);
+                ry += 20;
+            }
+            {
+                char used[12], avail[12];
+                fmt_dur(sum_dark_used, used, sizeof used);
+                fmt_dur(sum_dark_avail, avail, sizeof avail);
+                DrawText(TextFormat("dark hours used: %s of %s", used, avail),
+                         rx, ry, 12, (Color){ 170, 178, 195, 255 });
+                ry += 20;
+            }
+            if (sum_traced > 0) {
+                DrawText(TextFormat("constellations traced: %d", sum_traced),
+                         rx, ry, 12, (Color){ 170, 178, 195, 255 });
+                ry += 20;
+            }
+            DrawText(sv.streak > 1
+                         ? TextFormat("streak: %d nights in a row", sv.streak)
+                         : "streak: night 1 - come back tomorrow",
+                     rx, ry, 12, (Color){ 160, 210, 160, 255 });
+
+            if (ui_button((Rectangle){ 24, (float)GetScreenHeight() - 64, 140, 38 },
+                          "Continue") || IsKeyPressed(KEY_ENTER)) {
                 sv.today += 1;
                 save_write(&sv, save_path);
                 screen = SCR_CALENDAR;
                 sel = 0;
             }
+            EndDrawing();
 
         } else if (screen == SCR_TRACE) {
             // Trace the constellation: click connected stars to ink the figure.

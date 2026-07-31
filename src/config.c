@@ -11,6 +11,7 @@ void config_defaults(Config *c) {
     c->darksite_bortle = 2;
     c->darksite_cost_rp = 75;
     c->time_scale_chart = 30.0;
+    c->time_scale_chart_min = 8.0;
     c->time_scale_eyepiece = 1.0;
     c->window_w = 1280;
     c->window_h = 800;
@@ -24,6 +25,7 @@ void config_defaults(Config *c) {
     c->sound_volume = 0.7;
     c->best_view_frac = 0.5;
     c->special_mult = 2.5;
+    c->streak_bonus_pct = 2.0;
 }
 
 static char *trim(char *s) {
@@ -51,6 +53,7 @@ bool config_load(Config *c, const char *path) {
         else if (!strcmp(key, "darksite_bortle")) c->darksite_bortle = atoi(val);
         else if (!strcmp(key, "darksite_cost_rp")) c->darksite_cost_rp = atoi(val);
         else if (!strcmp(key, "time_scale_chart")) c->time_scale_chart = atof(val);
+        else if (!strcmp(key, "time_scale_chart_min")) c->time_scale_chart_min = atof(val);
         else if (!strcmp(key, "time_scale_eyepiece")) c->time_scale_eyepiece = atof(val);
         else if (!strcmp(key, "window_w")) c->window_w = atoi(val);
         else if (!strcmp(key, "window_h")) c->window_h = atoi(val);
@@ -63,6 +66,7 @@ bool config_load(Config *c, const char *path) {
         else if (!strcmp(key, "sound_volume")) c->sound_volume = atof(val);
         else if (!strcmp(key, "best_view_frac")) c->best_view_frac = atof(val);
         else if (!strcmp(key, "special_mult")) c->special_mult = atof(val);
+        else if (!strcmp(key, "streak_bonus_pct")) c->streak_bonus_pct = atof(val);
         else if (!strcmp(key, "start_date")) {
             // ISO "YYYY-MM-DD HH:MM" interpreted as UTC
             int y, mo, d, h = 0, mi = 0;
@@ -92,11 +96,12 @@ void config_save(const Config *c, const char *path) {
                 char *k = trim(probe);
                 const char *keys[] = { "latitude", "longitude", "home_bortle",
                     "darksite_bortle", "darksite_cost_rp",
-                    "time_scale_chart", "time_scale_eyepiece",
+                    "time_scale_chart", "time_scale_chart_min",
+                    "time_scale_eyepiece",
                     "window_w", "window_h", "seeing_arcsec", "reddot_error_deg",
                     "realistic_orientation", "log_dwell_seconds", "dso_vis_offset",
                     "averted_gain_mag", "sound_volume", "best_view_frac",
-                    "special_mult" };
+                    "special_mult", "streak_bonus_pct" };
                 for (unsigned i = 0; i < sizeof keys / sizeof *keys; i++)
                     if (!strcmp(k, keys[i])) known = true;
             }
@@ -110,7 +115,10 @@ void config_save(const Config *c, const char *path) {
         fputs("# First Light settings - every balance knob lives here.\n"
               "# Reload in-game with F5; the Settings screen edits this file.\n"
               "# Per-save observers override latitude/longitude/home_bortle.\n"
-              "# Optional: start_date = YYYY-MM-DD HH:MM (UTC) for testing.\n\n",
+              "# Optional: start_date = YYYY-MM-DD HH:MM (UTC) for testing.\n"
+              "# time_scale_chart_min: chart-speed floor in the game (the night\n"
+              "#   is a budget); streak_bonus_pct: %RP per consecutive night,\n"
+              "#   capped at 10 nights.\n\n",
               f);
     for (int i = 0; i < nkeep; i++) fputs(keep[i], f);
     fprintf(f,
@@ -128,5 +136,7 @@ void config_save(const Config *c, const char *path) {
     fprintf(f, "sound_volume = %g\n", c->sound_volume);
     fprintf(f, "best_view_frac = %g\nspecial_mult = %g\n",
             c->best_view_frac, c->special_mult);
+    fprintf(f, "time_scale_chart_min = %g\nstreak_bonus_pct = %g\n",
+            c->time_scale_chart_min, c->streak_bonus_pct);
     fclose(f);
 }

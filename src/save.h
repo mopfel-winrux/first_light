@@ -35,6 +35,8 @@ typedef struct {
     long club_booked_night; // confirmed booking's night (0 = none)
     int club_voucher;       // rain-check: next booking waives the 2-night lead
     long club_book1, club_book2; // last two booking nights (30-night quota)
+    int streak;             // consecutive calendar nights observed (SPEC 13.7)
+    long last_night;        // floor(JD) of the last night observed (0 = never)
 } Save;
 
 void save_defaults(Save *s, double now_jd);

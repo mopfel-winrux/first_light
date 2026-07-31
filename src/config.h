@@ -11,6 +11,7 @@ typedef struct {
     int darksite_bortle;        // club dark-site sky quality
     int darksite_cost_rp;       // dark-site trip cost per night (fuel money)
     double time_scale_chart;    // sim seconds per real second in chart view
+    double time_scale_chart_min;// chart-speed floor in the game (SPEC 13.3)
     double time_scale_eyepiece; // ... in eyepiece view (1 = real time)
     int window_w, window_h;
     // 0 = start at the real current time; otherwise ISO date parsed to JD
@@ -24,6 +25,7 @@ typedef struct {
     double sound_volume;        // 0..1 master volume
     double best_view_frac;      // PB re-log pays this x first-time RP (13.4)
     double special_mult;        // tonight's-special RP multiplier (13.1)
+    double streak_bonus_pct;    // % RP bonus per consecutive night (SPEC 13.7)
 } Config;
 
 void config_defaults(Config *c);
