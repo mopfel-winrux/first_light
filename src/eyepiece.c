@@ -82,6 +82,7 @@ void eyepiece_init(EyepieceState *e) {
     e->focus_pos = 0.5f;
     e->focus_sharp = 0.5f; // first light is sharp; swaps require refocusing
     e->wobble_t = 0;
+    e->stinger_t = 0;
     e->quiz_open = false;
     e->quiz_dso = NULL;
 }
@@ -1152,6 +1153,11 @@ long eyepiece_frame(EyepieceState *e, const Catalog *cat, const Config *cfg,
             DrawText("NEW", rx + MeasureText(d->id, 14) + 8, ty + 2, 10,
                      (Color){ 235, 210, 140, 255 });
         ty += 18;
+        if (jr->special_id[0] && !strcmp(d->id, jr->special_id)) {
+            DrawText(TextFormat("TONIGHT'S SPECIAL  x%.1f RP", jr->special_mult),
+                     rx, ty, 10, (Color){ 235, 210, 140, 255 });
+            ty += 13;
+        }
         if (d->common[0]) {
             DrawText(d->common, rx, ty, 10, lab);
             ty += 13;
@@ -1222,6 +1228,17 @@ long eyepiece_frame(EyepieceState *e, const Catalog *cat, const Config *cfg,
     DrawText(TextFormat("aim alt %.0f az %.0f   1x real time", mnt->aim_alt, mnt->aim_az),
              14, H - 22, 10, (Color){ 150, 150, 165, 200 });
     if (earned > 0) audio_ding();
+    if (jr->last_best_view) { // stinger: this log beat the personal best
+        jr->last_best_view = false;
+        e->stinger_t = 2.6f;
+    }
+    if (e->stinger_t > 0) {
+        e->stinger_t -= GetFrameTime();
+        float fade = e->stinger_t > 2.0f ? 1.0f : e->stinger_t / 2.0f;
+        const char *msg = "BEST VIEW YET!";
+        DrawText(msg, (int)cx - MeasureText(msg, 26) / 2, 84, 26,
+                 (Color){ 235, 210, 140, (unsigned char)(255 * fade) });
+    }
 
     // ---- detail-spotting quiz (optional log step) ----
     if (e->quiz_open) {

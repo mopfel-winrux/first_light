@@ -1,32 +1,77 @@
 #include "journal.h"
 #include "astro.h"
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
+
+float journal_view_score(float ap_mm, float bortle, float seeing, float quality) {
+    // Aperture in light-grasp mags over the 7mm eye, sky darkness, steadiness,
+    // observer skill (quiz). Weighted so a real gear/sky jump beats a lucky quiz.
+    return 5.0f * log10f(ap_mm / 7.0f) + (9.0f - bortle)
+         + (5.0f - seeing) * 0.4f + (quality - 1.0f) * 1.5f;
+}
+
+static int logged_index(const Journal *j, const char *id) {
+    for (int i = 0; i < j->nlogged; i++)
+        if (!strcmp(j->logged_ids[i], id)) return i;
+    return -1;
+}
+
+// Register id as logged; PB starts unset until an eyepiece row lands.
+static int logged_add(Journal *j, const char *id) {
+    if (j->nlogged >= 512) return -1;
+    snprintf(j->logged_ids[j->nlogged], 16, "%s", id);
+    j->best[j->nlogged] = (BestView){ -1e9f, 0, 0, 0 };
+    return j->nlogged++;
+}
+
+const BestView *journal_best_view(const Journal *j, const char *id) {
+    int i = logged_index(j, id);
+    if (i < 0 || j->best[i].score <= -1e8f) return NULL;
+    return &j->best[i];
+}
+
+// Aperture behind a ledger row's scope-name column (0 = not a gear row:
+// award rows put their source there, e.g. "star chart").
+static float scope_aperture(const char *name) {
+    for (int i = 0; i < OPTICS_NSCOPES; i++)
+        if (!strcmp(OPTICS_SCOPES[i].name, name)) return OPTICS_SCOPES[i].aperture_mm;
+    return 0;
+}
 
 void journal_init(Journal *j, const char *path) {
     memset(j, 0, sizeof *j);
     j->dwell_need_s = 20.0;
+    j->best_view_frac = 0.5;
+    j->special_mult = 2.5f;
     snprintf(j->path, sizeof j->path, "%s", path);
     FILE *f = fopen(path, "r");
     if (!f) return;
     char line[256];
     if (!fgets(line, sizeof line, f)) { fclose(f); return; } // header
     while (fgets(line, sizeof line, f)) {
-        char id[16];
+        char id[16], scope[48];
         long rp;
-        if (sscanf(line, "%*[^,],%15[^,],%ld", id, &rp) == 2) {
-            if (!journal_ever_logged(j, id) && j->nlogged < 512)
-                snprintf(j->logged_ids[j->nlogged++], 16, "%s", id);
-            j->rp += rp;
-        }
+        float bortle, seeing, quality = 1.0f;
+        // quality column is new (13.4); older 8-column rows parse without it
+        int nf = sscanf(line, "%*[^,],%15[^,],%ld,%47[^,],%*[^,],%*[^,],%f,%f,%f",
+                        id, &rp, scope, &bortle, &seeing, &quality);
+        if (nf < 2) continue;
+        int bi = logged_index(j, id);
+        if (bi < 0) bi = logged_add(j, id);
+        j->rp += rp;
+        if (nf < 5 || bortle <= 0.5f || bi < 0) continue; // not an eyepiece row
+        float ap = scope_aperture(scope);
+        if (ap <= 0) continue;
+        float score = journal_view_score(ap, bortle, seeing, quality);
+        if (score > j->best[bi].score)
+            j->best[bi] = (BestView){ score, ap, bortle, seeing };
     }
     fclose(f);
 }
 
 bool journal_ever_logged(const Journal *j, const char *id) {
-    for (int i = 0; i < j->nlogged; i++)
-        if (!strcmp(j->logged_ids[i], id)) return true;
-    return false;
+    return logged_index(j, id) >= 0;
 }
 
 bool journal_is_tracked(const Journal *j, const Dso *d) {
@@ -94,28 +139,38 @@ long journal_log_i(Journal *j, int i, double jd,
     long rp = type_base_rp(d->type);
     // Harder sightings pay more: barely-visible (score ~0-1) up to triple.
     if (vis < 3.0f) rp += (long)((3.0f - vis) * rp * 0.6f);
-    bool first = !journal_ever_logged(j, d->id);
-    if (first) {
-        rp *= 5;
-        if (j->nlogged < 512)
-            snprintf(j->logged_ids[j->nlogged++], 16, "%s", d->id);
+    float score = journal_view_score(l->scope->aperture_mm, bortle, seeing,
+                                     rp_mult);
+    int bi = logged_index(j, d->id);
+    if (bi < 0) {
+        rp *= 5; // first light on this object
+        bi = logged_add(j, d->id);
+        if (bi >= 0)
+            j->best[bi] = (BestView){ score, l->scope->aperture_mm, bortle, seeing };
+    } else if (score > j->best[bi].score) {
+        // best view yet: a fraction of the full first-time payout (13.4)
+        j->best[bi] = (BestView){ score, l->scope->aperture_mm, bortle, seeing };
+        rp = (long)(rp * 5 * j->best_view_frac);
+        j->last_best_view = true;
     } else {
-        rp /= 4;
+        rp /= 6;
         if (rp < 1) rp = 1;
     }
     rp = (long)(rp * rp_mult);
     if (rp < 1) rp = 1;
+    if (j->special_id[0] && !strcmp(d->id, j->special_id))
+        rp = (long)(rp * j->special_mult); // tonight's special (13.1)
     j->rp += rp;
 
     FILE *f = fopen(j->path, "a");
     if (f) {
         if (ftell(f) == 0)
-            fprintf(f, "date_utc,id,rp,scope,eyepiece,filter,bortle,seeing\n");
+            fprintf(f, "date_utc,id,rp,scope,eyepiece,filter,bortle,seeing,quality\n");
         int y, mo, dd, h, mi, s;
         astro_jd_to_civil(jd, &y, &mo, &dd, &h, &mi, &s);
-        fprintf(f, "%04d-%02d-%02dT%02d:%02d,%s,%ld,%s,%s,%s,%.1f,%.1f\n",
+        fprintf(f, "%04d-%02d-%02dT%02d:%02d,%s,%ld,%s,%s,%s,%.1f,%.1f,%.2f\n",
                 y, mo, dd, h, mi, d->id, rp, l->scope->name, l->ep->name,
-                OPTICS_FILTER_NAMES[l->filter], bortle, seeing);
+                OPTICS_FILTER_NAMES[l->filter], bortle, seeing, rp_mult);
         fclose(f);
     }
 
@@ -128,8 +183,7 @@ long journal_log_i(Journal *j, int i, double jd,
 long journal_award(Journal *j, double jd, const char *id, long rp,
                    const char *what) {
     if (journal_ever_logged(j, id)) return 0;
-    if (j->nlogged < 512)
-        snprintf(j->logged_ids[j->nlogged++], 16, "%s", id);
+    logged_add(j, id);
     j->rp += rp;
     FILE *f = fopen(j->path, "a");
     if (f) {

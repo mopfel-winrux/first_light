@@ -39,6 +39,7 @@ pub fn build(b: *std.Build) void {
         "src/save.c",
         "src/ui.c",
         "src/solarsys.c",
+        "src/special.c",
         "src/events.c",
         "src/audio.c",
     };
@@ -87,6 +88,22 @@ pub fn build(b: *std.Build) void {
     const test_run = b.addRunArtifact(test_exe);
     const test_step = b.step("test-astro", "Run astronomy math checks");
     test_step.dependOn(&test_run.step);
+
+    // Headless journal-economy test binary (no raylib).
+    const jtest_mod = b.createModule(.{
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    });
+    jtest_mod.addCSourceFiles(.{
+        .files = &.{ "src/test_journal.c", "src/journal.c", "src/astro.c", "src/optics.c" },
+        .flags = &.{ "-std=gnu11", "-fno-sanitize=undefined" },
+    });
+    const jtest_exe = b.addExecutable(.{ .name = "test_journal", .root_module = jtest_mod });
+    b.installArtifact(jtest_exe);
+    const jtest_run = b.addRunArtifact(jtest_exe);
+    const jtest_step = b.step("test-journal", "Run journal economy checks");
+    jtest_step.dependOn(&jtest_run.step);
 }
 
 fn addApp(

@@ -21,6 +21,8 @@ typedef struct {
     double dso_vis_offset;      // DSO detection threshold fudge (lower = harder)
     double averted_gain_mag;    // peak averted-vision gain (smooth curve)
     double sound_volume;        // 0..1 master volume
+    double best_view_frac;      // PB re-log pays this x first-time RP (13.4)
+    double special_mult;        // tonight's-special RP multiplier (13.1)
 } Config;
 
 void config_defaults(Config *c);
