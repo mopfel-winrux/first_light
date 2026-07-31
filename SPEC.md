@@ -259,6 +259,74 @@ Gayle H. Riggsbee Observatory — Charlotte Amateur Astronomers Club, near Taxah
 Lancaster County, SC. Game coordinates: **34.696°N, 80.537°W**, elevation ~170 m,
 timezone America/New_York. Default sky `home_bortle = 4` (adjustable, see §9a).
 
+## 13. Gamification update (agreed 2026-07-31)
+
+Nine improvements, all agreed. Tunables go in `settings.cfg` with the defaults noted;
+all nightly randomness is deterministic via `fl_hash2(night, world_seed ^ CONST)`.
+Old saves must load cleanly (new save keys default; derive from the observations CSV
+ledger wherever possible instead of adding save state).
+
+### 13.1 Tonight's Special (daily observing)
+Each night one featured target pays `special_mult` (default **2.5×**) RP. Picked
+deterministically from objects genuinely well-placed that night (above ~25° during
+dark hours), themed by conditions: moon up → lunar feature/double/planet; new-moon
+window → galaxy/faint fuzzy; poor transparency → double/planet. Shown on the calendar
+night panel ("Tonight's special: M27 ×2.5") and highlighted in the session plan panel.
+
+### 13.2 Arrival-time picker
+"Observe tonight" offers arrival choices: **sunset / 22:00 / 01:00 / 04:00** (local).
+Session still ends at sun −5°. Late arrivals are how you get pre-dawn planets, shower
+radiants after midnight, and a preview of next season's sky.
+
+### 13.3 Chart-time pressure
+Chart time never runs slower than `time_scale_chart_min` (default **8×**); eyepiece
+stays at `time_scale_eyepiece` (1×). Make the clock legible: a "DARK REMAINING h:mm"
+readout (sun below −18°), and a "moon rises in h:mm" countdown when the moon will rise
+before dawn. The night is a budget you can see draining.
+
+### 13.4 Best-view-yet economy (replaces flat ÷4 re-logs)
+Track a per-object personal best **view score** (aperture, sky darkness, seeing,
+quiz result — derived by replaying the observations CSV at load, no new save state).
+Re-log that beats your PB pays `best_view_frac` (default **0.5×**) of the first-time
+RP with a "BEST VIEW YET" stinger; non-PB re-logs pay base/6 (min 1). Good nights and
+new scopes make the whole logged catalog valuable again.
+
+### 13.5 Scarcity for club perks
+- Dark-site trip costs `darksite_cost_rp` (default **75 RP**) per night (fuel money).
+- Club scope nights must be **booked ≥2 nights ahead** (before the forecast is
+  trustworthy — that's the gamble) and are limited to **2 per 30 nights**. Booking is
+  stored in the save. If the booked night ends ≥0.6 cloud, you get a **rain-check
+  voucher**: the next booking is immediate-eligible (lead-time waived).
+- Availability roll (70%) happens at booking time, not on the night.
+
+### 13.6 Events on the calendar
+Badges on the 28-day grid: meteor-shower peak (±1 day), comet apparition (while
+brighter than mag ~9), predicted ISS pass. Plus a "THIS MONTH" almanac strip on the
+calendar: next shower peak, active comet status, next new moon. Converts the events
+system from ambient into plannable.
+
+### 13.7 Dawn summary + streaks
+Ending a night opens a summary card before returning to the calendar: objects logged,
+RP earned, best catch, dark-hours used vs available, constellations traced, streak
+status. Streak = consecutive calendar nights observed with ≥1 log; each night adds
+`streak_bonus_pct` (default **2%**, cap **20%**) to RP earned. Skipping nights resets
+it (clouded-out nights where you showed up and logged nothing keep the streak).
+
+### 13.8 Observing programs (the second act)
+Journal gains a **Programs** tab modeled on Astronomical League observing programs,
+all derived from the log ledger: Messier 25/50/**110** (250/500/2000 RP), Lunar 30
+(750), Double stars 15 (500), Solar system all 8 (500), Constellations 44/89
+(750/1500). Completions award a **certificate** displayed on a menu-screen shelf.
+**Messier 110 is the game's ceremony**: a full-screen completion moment (the "first
+light" payoff). Stretch: March new-moon night flagged as **Messier Marathon** on the
+calendar, 2× on Messier logs that night.
+
+### 13.9 Achievements + texture
+~10 derived achievements (50 RP toast each): Grand Tour (all 7 planets in one night),
+first split under 1.5", comet logged, ISS + meteor same night, full lunar-phase set of
+terminator logs, first light with each scope, etc. All derivable from the CSV ledger.
+(Also fixed: stale shop copy claiming membership "arrives with the next update".)
+
 ## Open design questions (to discuss)
 
 - **Early progression shape**: current plan starts with a simple kit (60mm + two

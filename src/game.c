@@ -1751,7 +1751,7 @@ int game_run(Config *cfg, Catalog *cat) {
                           : TextFormat("Buy - %ld RP", cur->price)))
                 do_buy = true;
             if (ui_button((Rectangle){ 256, by, 140, 36 }, "Back")) do_back = true;
-            DrawText("club membership arrives with the next update",
+            DrawText("club membership unlocks dark-site trips and club scope nights",
                      420, (int)by + 12, 12, (Color){ 110, 116, 130, 255 });
             EndDrawing();
 
