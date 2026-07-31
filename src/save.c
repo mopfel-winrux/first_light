@@ -46,6 +46,8 @@ bool save_load(Save *s, const char *path) {
         else if (!strcmp(k, "lat")) s->lat = atof(v);
         else if (!strcmp(k, "lon")) s->lon = atof(v);
         else if (!strcmp(k, "bortle")) s->bortle = atoi(v);
+        else if (!strcmp(k, "streak")) s->streak = atoi(v);
+        else if (!strcmp(k, "last_night")) s->last_night = atol(v);
     }
     fclose(f);
     s->owned_filters |= 1u;
@@ -63,6 +65,7 @@ void save_write(const Save *s, const char *path) {
             s->learned, s->targets);
     fprintf(f, "site=%s\nlat=%.4f\nlon=%.4f\nbortle=%d\n",
             s->site, s->lat, s->lon, s->bortle);
+    fprintf(f, "streak=%d\nlast_night=%ld\n", s->streak, s->last_night);
     fclose(f);
 }
 

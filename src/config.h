@@ -10,6 +10,7 @@ typedef struct {
     int home_bortle;            // 1..9, live-adjustable
     int darksite_bortle;        // club dark-site sky quality
     double time_scale_chart;    // sim seconds per real second in chart view
+    double time_scale_chart_min;// chart-speed floor in the game (SPEC 13.3)
     double time_scale_eyepiece; // ... in eyepiece view (1 = real time)
     int window_w, window_h;
     // 0 = start at the real current time; otherwise ISO date parsed to JD
@@ -21,6 +22,7 @@ typedef struct {
     double dso_vis_offset;      // DSO detection threshold fudge (lower = harder)
     double averted_gain_mag;    // peak averted-vision gain (smooth curve)
     double sound_volume;        // 0..1 master volume
+    double streak_bonus_pct;    // % RP bonus per consecutive night (SPEC 13.7)
 } Config;
 
 void config_defaults(Config *c);

@@ -31,6 +31,8 @@ typedef struct {
     char site[28];          // observer site name
     double lat, lon;        // observer location (site defaults if 0/0)
     int bortle;             // home sky (0 = use settings.cfg)
+    int streak;             // consecutive calendar nights observed (SPEC 13.7)
+    long last_night;        // floor(JD) of the last night observed (0 = never)
 } Save;
 
 void save_defaults(Save *s, double now_jd);
