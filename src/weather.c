@@ -48,6 +48,35 @@ Weather weather_forecast(long night, long today, unsigned world_seed,
     return f;
 }
 
+float weather_seeing_at(const Weather *w, long night, unsigned world_seed,
+                        double jd) {
+    unsigned h = fl_hash2((unsigned)night, world_seed ^ 0x5EEu);
+
+    // Ground-heat boil: +0.4..1.2" at dusk, decayed ~3 h into the night.
+    // (night+0.45 ~ early evening; close enough across the seasons.)
+    float hrs = (float)((jd - (night + 0.45)) * 24.0);
+    float boil_amp = 0.4f + u01(h) * 0.8f;
+    float boil = boil_amp * (hrs > 0 ? expf(-hrs / 1.5f) : 1.0f);
+
+    // Post-midnight settling: the planetary observer's reward. Ramps in
+    // over ~3 h past local midnight (night+0.67), -0.2..-0.8" fully in.
+    float settle_amp = 0.2f + u01(fl_hash2(h, 11)) * 0.6f;
+    float hm = (float)((jd - (night + 0.67)) * 24.0);
+    float settle = hm > 0 ? -settle_amp * (hm > 3 ? 1.0f : hm / 3.0f) : 0;
+
+    // Slow wander: two incommensurate swells (~42 and ~14 min), hashed phases.
+    float t = (float)((jd - night) * 24.0);
+    float ph1 = u01(fl_hash2(h, 23)) * 6.28318f;
+    float ph2 = u01(fl_hash2(h, 37)) * 6.28318f;
+    float wander = 0.25f * sinf(t * 6.28318f / 0.70f + ph1)
+                 + 0.15f * sinf(t * 6.28318f / 0.23f + ph2);
+
+    float s = w->seeing_arcsec + boil + settle + wander;
+    if (s < 1.0f) s = 1.0f;
+    if (s > 6.0f) s = 6.0f;
+    return s;
+}
+
 float weather_cloud_at(const Weather *w, long night, unsigned world_seed,
                        double jd) {
     if (w->cloud < 0.12f || w->cloud > 0.88f) return w->cloud; // fixed nights

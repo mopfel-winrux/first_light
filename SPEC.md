@@ -176,6 +176,12 @@ Nightly rolls with seasonal bias: cloud cover (may end a session early), transpa
 seeing. Forecast covers only the next 2–3 days, with realistic inaccuracy — beyond that
 you plan by moon phase alone. Some nights you just lose — that's astronomy.
 
+Within a night, conditions move: cloud fronts can cross middling nights for an hour or
+three, and **seeing swings intra-night** — ground-heat boil in the early evening decays
+over the first hours, the air often settles noticeably after local midnight (the
+planetary observer's reward — pairs with the 01:00/04:00 arrival options), and a slow
+wander rides on top. Smooth and deterministic per night (`weather_seeing_at`).
+
 ## 9. UI screens
 
 Main menu → Calendar (plan) → Session (chart ⇄ eyepiece, HUD with time controls, gear

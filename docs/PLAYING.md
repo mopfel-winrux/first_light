@@ -48,6 +48,9 @@ your own.
 - **You choose when to arrive** — sunset, 22:00, 01:00, or 04:00. The pre-dawn
   sky is next season's preview, and some things (shower radiants, morning
   planets) only get good after midnight.
+- **The air settles after midnight.** Seeing boils in the early evening while
+  the ground sheds heat, then often steadies in the small hours — watch the
+  live seeing readout, and save the doubles and planets for late.
 - **The night is a budget.** Chart time never crawls: watch the DARK REMAINING
   clock and the moonrise countdown. At dawn you get a summary card — and a
   streak bonus that grows with consecutive nights observed (skip and it resets).

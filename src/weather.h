@@ -23,4 +23,10 @@ Weather weather_forecast(long night, long today, unsigned world_seed,
 float weather_cloud_at(const Weather *w, long night, unsigned world_seed,
                        double jd);
 
+// Effective seeing at a moment within the night: early-evening ground-heat
+// boil decays over the first hours, the air often settles after midnight,
+// and a slow wander rides on top. Smooth in jd, deterministic per night.
+float weather_seeing_at(const Weather *w, long night, unsigned world_seed,
+                        double jd);
+
 #endif

@@ -1570,10 +1570,21 @@ int game_run(Config *cfg, Catalog *cat) {
                 toast_t = 5;
             }
             cloud_prev = cloud_now;
+            float seeing_now = weather_seeing_at(&wx, sv.today, sv.world_seed, jd);
+            static long settle_toast_night = -1;
+            if (settle_toast_night != sv.today && toast_t <= 0
+                && jd > sv.today + 0.67
+                && seeing_now < wx.seeing_arcsec - 0.45f) {
+                settle_toast_night = sv.today;
+                snprintf(toast, sizeof toast,
+                         "The air is settling - steady seeing. "
+                         "Good hour for planets and doubles.");
+                toast_t = 5;
+            }
             SkyState sky = {
                 .sun_alt_deg = sun_alt,
                 .bortle = session_bortle,
-                .seeing_arcsec = wx.seeing_arcsec,
+                .seeing_arcsec = seeing_now,
                 .transparency = wx.transparency * (1.0f - cloud_now * 0.6f),
                 .dso_vis_offset = (float)cfg->dso_vis_offset,
                 .moon_alt_deg = (float)moon_alt,
@@ -1887,8 +1898,9 @@ int game_run(Config *cfg, Catalog *cat) {
                         DrawText(TextFormat("FIRST STEPS %d/7: %s", sn + 1, step),
                                  12, (int)by - 34, 12, (Color){ 235, 210, 140, 255 });
                 }
-                DrawText(TextFormat("RP %ld   cloud %d%%", rp_avail, (int)(cloud_now * 100)),
-                         GetScreenWidth() - 200, 40, 14, (Color){ 235, 210, 140, 255 });
+                DrawText(TextFormat("RP %ld   cloud %d%%   seeing %.1f\"",
+                                    rp_avail, (int)(cloud_now * 100), seeing_now),
+                         GetScreenWidth() - 260, 40, 14, (Color){ 235, 210, 140, 255 });
                 if (session_scopes != sv.owned_scopes)
                     DrawText("CLUB DOMES OPEN - big scopes in the switcher",
                              GetScreenWidth() - 320, 60, 12, (Color){ 140, 200, 150, 255 });
