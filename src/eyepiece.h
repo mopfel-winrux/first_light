@@ -12,6 +12,7 @@ typedef struct {
     float focus_pos;    // knob position 0..1
     float focus_sharp;  // where this eyepiece happens to be sharp (changes on swap)
     float wobble_t;     // seeing animation clock
+    float stinger_t;    // "BEST VIEW YET" banner countdown
     // detail-spotting quiz (optional log step)
     bool quiz_open;
     const Dso *quiz_dso;

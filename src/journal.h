@@ -20,18 +20,39 @@ typedef struct {
     bool seen;      // touched this frame (reconciliation flag)
 } Track;
 
+// Personal-best view of a logged object (SPEC 13.4). Derived from the CSV
+// ledger at load — never saved. score <= -1e8 means "no eyepiece log yet"
+// (award rows and pre-13.4 non-observation rows don't set one).
+typedef struct {
+    float score;
+    float ap_mm, bortle, seeing; // the conditions that set the record
+} BestView;
+
 typedef struct {
     char logged_ids[512][16]; // ids ever logged (for first-time bonus)
+    BestView best[512];       // PB per id, index-aligned with logged_ids
     int nlogged;
     long rp;                  // lifetime earned
     Track track[JOURNAL_MAX_TRACK];
     int ntrack;
     double dwell_need_s;
+    double best_view_frac;    // PB re-log pays this x the first-time RP
+    float special_mult;       // tonight's-special RP multiplier
+    char special_id[16];      // tonight's featured target ("" = none)
+    bool last_best_view;      // set on a PB re-log; caller shows the stinger
     char path[32];            // this save's logbook file
 } Journal;
 
 void journal_init(Journal *j, const char *path);
 bool journal_ever_logged(const Journal *j, const char *id);
+
+// The per-log view score: computable live at log time AND from a replayed
+// CSV row (aperture from the scope column, bortle/seeing columns, quality =
+// the quiz multiplier — 1.0 for rows predating that column).
+float journal_view_score(float ap_mm, float bortle, float seeing, float quality);
+
+// Personal-best view for id, or NULL if it has no eyepiece log on record.
+const BestView *journal_best_view(const Journal *j, const char *id);
 
 // Per-frame protocol from the eyepiece:
 //   journal_frame_begin(j);

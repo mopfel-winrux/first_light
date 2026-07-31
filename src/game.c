@@ -14,6 +14,7 @@
 #include "save.h"
 #include "ui.h"
 #include "solarsys.h"
+#include "special.h"
 #include "events.h"
 #include "audio.h"
 #include "util.h"
@@ -326,6 +327,8 @@ static void activate_save(Config *cfg, const Catalog *cat, Save *sv, Journal *jr
     }
     journal_init(jr, obs_path);
     jr->dwell_need_s = cfg->log_dwell_seconds;
+    jr->best_view_frac = cfg->best_view_frac;
+    jr->special_mult = (float)cfg->special_mult;
     for (int i = 0; i < 128; i++)
         con_learned[i] = i < cat->ncons && save_is_learned(sv, cat->cons[i].con);
     *scope_i = best_scope(sv->owned_scopes);
@@ -990,6 +993,13 @@ int game_run(Config *cfg, Catalog *cat) {
             DrawText(TextFormat("moon %d%% %s", (int)(frac * 100),
                                 wax ? "waxing" : "waning"), px + 12, 132, 12,
                      (Color){ 170, 178, 195, 255 });
+            {
+                const Dso *spn = special_for_night(day, sv.world_seed, cat, cfg);
+                if (spn)
+                    DrawText(TextFormat("Tonight's special: %s  x%.1f RP",
+                                        spn->id, cfg->special_mult),
+                             px + 12, 146, 10, (Color){ 235, 210, 140, 255 });
+            }
             if (sel <= 2) {
                 float conf;
                 Weather f = weather_forecast(day, sv.today, sv.world_seed, &conf);
@@ -1130,6 +1140,11 @@ int game_run(Config *cfg, Catalog *cat) {
                     long night = sv.today;
                     wx = weather_for_night(night, sv.world_seed);
                     events_weather_insurance(night, &wx);
+                    const Dso *sp0 = special_for_night(night, sv.world_seed, cat, cfg);
+                    journal.special_id[0] = 0;
+                    if (sp0)
+                        snprintf(journal.special_id, sizeof journal.special_id,
+                                 "%s", sp0->id);
                     session_bortle = (float)cfg->home_bortle;
                     session_scopes = sv.owned_scopes;
                     met_seen = 0;
@@ -1471,7 +1486,8 @@ int game_run(Config *cfg, Catalog *cat) {
                     over = true;
 
                 // ---- tonight's plan: your picked targets, live ----
-                if (sv.targets[0]) {
+                const Dso *spx = special_for_night(sv.today, sv.world_seed, cat, cfg);
+                if (sv.targets[0] || spx) {
                     static char plan_hl[16] = "";
                     static double plan_hl_at = -100;
                     char tmp2[256];
@@ -1493,6 +1509,8 @@ int game_run(Config *cfg, Catalog *cat) {
                         Color rc = talt > 20 ? (Color){ 190, 210, 190, 255 }
                                  : talt > 0 ? (Color){ 200, 190, 150, 255 }
                                             : (Color){ 120, 116, 120, 255 };
+                        if (spx && !strcmp(td->id, spx->id))
+                            rc = (Color){ 235, 210, 140, 255 }; // tonight's special
                         if (ui_row(rr, td->id,
                                    talt > 0 ? TextFormat("%.0f deg", talt) : "set",
                                    !strcmp(plan_hl, td->id), rc)) {
@@ -1517,6 +1535,27 @@ int game_run(Config *cfg, Catalog *cat) {
                             }
                         }
                         prow++;
+                    }
+                    // the special rides along even when it wasn't planned
+                    if (spx && !save_has_target(&sv, spx->id) && prow < 10) {
+                        double talt, taz;
+                        astro_altaz_from_j2000(jd, cfg->longitude, cfg->latitude,
+                                               spx->ra, spx->dec, &talt, &taz);
+                        Rectangle rr = { 10, (float)(58 + prow * 18), 148, 17 };
+                        if (ui_row(rr, spx->id,
+                                   TextFormat("x%.1f", cfg->special_mult),
+                                   !strcmp(plan_hl, spx->id),
+                                   (Color){ 235, 210, 140, 255 })) {
+                            snprintf(plan_hl, sizeof plan_hl, "%s", spx->id);
+                            plan_hl_at = GetTime();
+                            // lunar features live on the Moon, not at ra/dec
+                            if (talt > 0 && strcmp(spx->type, "LUN")) {
+                                chart.center_az = taz;
+                                chart.center_alt = talt;
+                            }
+                        }
+                        DrawText("special", 162, 58 + prow * 18 + 4, 10,
+                                 (Color){ 235, 210, 140, 200 });
                     }
                 }
 
@@ -2053,6 +2092,11 @@ int game_run(Config *cfg, Catalog *cat) {
                          jx + 4, 174, 12,
                          hist_count ? (Color){ 130, 190, 130, 255 }
                                     : (Color){ 150, 120, 90, 255 });
+                const BestView *bv = journal_best_view(&journal, d->id);
+                if (bv)
+                    DrawText(TextFormat("best view: %.0fmm, Bortle %.0f, seeing %.1f\"",
+                                        bv->ap_mm, bv->bortle, bv->seeing),
+                             jx + 4, 234, 12, (Color){ 235, 210, 140, 255 });
 
                 // is it observable this evening? (22:00 local on the current day)
                 if (!skybound) goto detail_done;
