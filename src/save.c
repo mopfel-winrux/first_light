@@ -46,6 +46,10 @@ bool save_load(Save *s, const char *path) {
         else if (!strcmp(k, "lat")) s->lat = atof(v);
         else if (!strcmp(k, "lon")) s->lon = atof(v);
         else if (!strcmp(k, "bortle")) s->bortle = atoi(v);
+        else if (!strcmp(k, "club_booked_night")) s->club_booked_night = atol(v);
+        else if (!strcmp(k, "club_voucher")) s->club_voucher = atoi(v);
+        else if (!strcmp(k, "club_book1")) s->club_book1 = atol(v);
+        else if (!strcmp(k, "club_book2")) s->club_book2 = atol(v);
     }
     fclose(f);
     s->owned_filters |= 1u;
@@ -63,6 +67,9 @@ void save_write(const Save *s, const char *path) {
             s->learned, s->targets);
     fprintf(f, "site=%s\nlat=%.4f\nlon=%.4f\nbortle=%d\n",
             s->site, s->lat, s->lon, s->bortle);
+    fprintf(f, "club_booked_night=%ld\nclub_voucher=%d\n"
+               "club_book1=%ld\nclub_book2=%ld\n",
+            s->club_booked_night, s->club_voucher, s->club_book1, s->club_book2);
     fclose(f);
 }
 

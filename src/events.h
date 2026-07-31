@@ -33,4 +33,13 @@ const Dso *events_comet(double jd);
 bool events_iss_pass(long night, double *start_jd, double *dur_days,
                      float *az0, float *sweep, float *peak_alt);
 
+// ---- calendar queries (SPEC 13.6): per-night lookups for the 28-day grid ----
+// Shower whose peak falls within +-1 night; is_peak set on the peak night
+// itself (same night convention as events_weather_insurance).
+const Shower *events_shower_on_night(long night, bool *is_peak);
+// Comet apparition that evening while brighter than ~mag 9; fills id/mag.
+bool events_comet_on_night(long night, char *id, int idcap, float *mag);
+// Does the night get a good ISS pass?
+bool events_iss_on_night(long night);
+
 #endif

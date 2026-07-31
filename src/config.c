@@ -9,6 +9,7 @@ void config_defaults(Config *c) {
     c->longitude = -80.537;
     c->home_bortle = 4;
     c->darksite_bortle = 2;
+    c->darksite_cost_rp = 75;
     c->time_scale_chart = 30.0;
     c->time_scale_eyepiece = 1.0;
     c->window_w = 1280;
@@ -46,6 +47,7 @@ bool config_load(Config *c, const char *path) {
         else if (!strcmp(key, "longitude")) c->longitude = atof(val);
         else if (!strcmp(key, "home_bortle")) c->home_bortle = atoi(val);
         else if (!strcmp(key, "darksite_bortle")) c->darksite_bortle = atoi(val);
+        else if (!strcmp(key, "darksite_cost_rp")) c->darksite_cost_rp = atoi(val);
         else if (!strcmp(key, "time_scale_chart")) c->time_scale_chart = atof(val);
         else if (!strcmp(key, "time_scale_eyepiece")) c->time_scale_eyepiece = atof(val);
         else if (!strcmp(key, "window_w")) c->window_w = atoi(val);
@@ -85,7 +87,8 @@ void config_save(const Config *c, const char *path) {
                 *eq = 0;
                 char *k = trim(probe);
                 const char *keys[] = { "latitude", "longitude", "home_bortle",
-                    "darksite_bortle", "time_scale_chart", "time_scale_eyepiece",
+                    "darksite_bortle", "darksite_cost_rp",
+                    "time_scale_chart", "time_scale_eyepiece",
                     "window_w", "window_h", "seeing_arcsec", "reddot_error_deg",
                     "realistic_orientation", "log_dwell_seconds", "dso_vis_offset",
                     "averted_gain_mag", "sound_volume" };
@@ -107,11 +110,13 @@ void config_save(const Config *c, const char *path) {
     for (int i = 0; i < nkeep; i++) fputs(keep[i], f);
     fprintf(f,
         "latitude = %.4f\nlongitude = %.4f\nhome_bortle = %d\n"
-        "darksite_bortle = %d\ntime_scale_chart = %g\ntime_scale_eyepiece = %g\n"
+        "darksite_bortle = %d\ndarksite_cost_rp = %d\n"
+        "time_scale_chart = %g\ntime_scale_eyepiece = %g\n"
         "window_w = %d\nwindow_h = %d\nseeing_arcsec = %g\n"
         "reddot_error_deg = %g\nrealistic_orientation = %d\n"
         "log_dwell_seconds = %g\ndso_vis_offset = %g\naverted_gain_mag = %g\n",
         c->latitude, c->longitude, c->home_bortle, c->darksite_bortle,
+        c->darksite_cost_rp,
         c->time_scale_chart, c->time_scale_eyepiece, c->window_w, c->window_h,
         c->seeing_arcsec, c->reddot_error_deg, c->realistic_orientation ? 1 : 0,
         c->log_dwell_seconds, c->dso_vis_offset, c->averted_gain_mag);
