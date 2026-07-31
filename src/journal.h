@@ -39,6 +39,7 @@ typedef struct {
     double best_view_frac;    // PB re-log pays this x the first-time RP
     float special_mult;       // tonight's-special RP multiplier
     char special_id[16];      // tonight's featured target ("" = none)
+    bool marathon;            // March new-moon night: 2x Messier logs (13.8)
     bool last_best_view;      // set on a PB re-log; caller shows the stinger
     char path[32];            // this save's logbook file
 } Journal;

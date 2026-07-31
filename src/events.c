@@ -111,6 +111,18 @@ bool events_iss_on_night(long night) {
     return events_iss_pass(night, NULL, NULL, NULL, NULL, NULL);
 }
 
+bool events_marathon_night(long night) {
+    // Messier Marathon window: the March nights around new moon (all 110 are
+    // theoretically catchable in one dusk-to-dawn run near the equinox).
+    int y, mo, d, h, mi, s;
+    astro_jd_to_civil(night + 0.17, &y, &mo, &d, &h, &mi, &s);
+    if (mo != 3) return false;
+    double frac;
+    bool wax;
+    astro_moon_phase(night + 0.35, &frac, &wax);
+    return frac < 0.06;
+}
+
 bool events_iss_pass(long night, double *start_jd, double *dur_days,
                      float *az0, float *sweep, float *peak_alt) {
     unsigned h = fl_hash2((unsigned)night, g_seed ^ 0x155u);

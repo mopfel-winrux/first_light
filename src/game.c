@@ -1048,6 +1048,7 @@ int game_run(Config *cfg, Catalog *cat) {
                     if (events_comet_on_night(sv.today + i, NULL, 0, NULL))
                         badge[i] |= 4;
                     if (events_iss_on_night(sv.today + i)) badge[i] |= 8;
+                    if (events_marathon_night(sv.today + i)) badge[i] |= 16;
                 }
                 int ay2, am2, ad2, ah2, ai2, as2;
                 snprintf(alm_shower, sizeof alm_shower, "none soon");
@@ -1122,6 +1123,11 @@ int game_run(Config *cfg, Catalog *cat) {
                     DrawText("CLUB", cx + 8, cy + ch - 24, 10, (Color){ 120, 180, 130, 230 });
                 if (badge[i]) { // event glyphs, bottom-right corner (13.6)
                     int bx3 = cx + cw - 16;
+                    if (badge[i] & 16) {
+                        DrawText("M", bx3, cy + ch - 22, 10,
+                                 (Color){ 225, 185, 105, 255 });
+                        bx3 -= 10;
+                    }
                     if (badge[i] & 8) {
                         DrawText("i", bx3, cy + ch - 22, 10, (Color){ 150, 150, 130, 210 });
                         bx3 -= 10;
@@ -1141,7 +1147,8 @@ int game_run(Config *cfg, Catalog *cat) {
             {
                 int gy2 = 76 + 4 * ch;
                 DrawText("* meteor peak (+-1 night, bright = the peak)   "
-                         "c comet in the sky   i ISS pass   CLUB booked night",
+                         "c comet in the sky   i ISS pass   M Messier marathon   "
+                         "CLUB booked night",
                          24, gy2 + 2, 10, (Color){ 110, 118, 135, 255 });
                 DrawText("THIS MONTH", 24, gy2 + 22, 10, (Color){ 150, 158, 175, 255 });
                 DrawText(TextFormat("next shower peak: %s", alm_shower),
@@ -1328,6 +1335,7 @@ int game_run(Config *cfg, Catalog *cat) {
                     if (sp0)
                         snprintf(journal.special_id, sizeof journal.special_id,
                                  "%s", sp0->id);
+                    journal.marathon = events_marathon_night(night);
                     session_bortle = (float)cfg->home_bortle;
                     session_scopes = sv.owned_scopes;
                     met_seen = 0;
@@ -1352,6 +1360,12 @@ int game_run(Config *cfg, Catalog *cat) {
                                      "The club domes are yours tonight! "
                                      "Find them in the scope switcher.");
                         }
+                        toast_t = 7;
+                    }
+                    if (journal.marathon && toast_t <= 0) {
+                        snprintf(toast, sizeof toast,
+                                 "MESSIER MARATHON - 2x RP on every Messier "
+                                 "logged tonight. Run the whole catalog!");
                         toast_t = 7;
                     }
                     double noon = night + 0.17; // ~local noon in JD terms

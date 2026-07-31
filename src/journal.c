@@ -158,8 +158,15 @@ long journal_log_i(Journal *j, int i, double jd,
     }
     rp = (long)(rp * rp_mult);
     if (rp < 1) rp = 1;
+    // Event multipliers don't stack: tonight's special (13.1) vs the Messier
+    // Marathon (13.8, Messier ids are "M<digit>...") — the larger one applies.
+    float evmult = 1.0f;
     if (j->special_id[0] && !strcmp(d->id, j->special_id))
-        rp = (long)(rp * j->special_mult); // tonight's special (13.1)
+        evmult = j->special_mult;
+    if (j->marathon && d->id[0] == 'M' && d->id[1] >= '0' && d->id[1] <= '9'
+        && evmult < 2.0f)
+        evmult = 2.0f;
+    rp = (long)(rp * evmult);
     j->rp += rp;
 
     FILE *f = fopen(j->path, "a");

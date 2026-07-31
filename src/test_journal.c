@@ -94,6 +94,26 @@ int main(int argc, char **argv) {
     dwell(&j, &m42);
     check_l("special multiplies the payout", journal_log_i(&j, 0, jd + 3, &l, 6.0f, 3.0f, 1.0f), 5);
 
+    // ---- Messier Marathon (13.8): 2x on Messier ids, no stacking ----
+    j.special_id[0] = 0;
+    j.marathon = true;
+    dwell(&j, &m42); // non-PB re-log: base/6 = 2, then marathon x2
+    check_l("marathon doubles a Messier log",
+            journal_log_i(&j, 0, jd + 4, &l, 6.0f, 3.0f, 1.0f), 4);
+    Dso ngc;
+    memset(&ngc, 0, sizeof ngc);
+    snprintf(ngc.id, sizeof ngc.id, "NGC 253");
+    snprintf(ngc.type, sizeof ngc.type, "GAL");
+    dwell(&j, &ngc); // 20 base x5 first-time; marathon must NOT touch it
+    check_l("marathon ignores non-Messier ids",
+            journal_log_i(&j, 0, jd + 4, &l, 6.0f, 3.0f, 1.0f), 100);
+    snprintf(j.special_id, sizeof j.special_id, "M42");
+    dwell(&j, &m42); // special 2.5x beats marathon 2x — larger applies, once
+    check_l("special+marathon take the larger, not both",
+            journal_log_i(&j, 0, jd + 5, &l, 6.0f, 3.0f, 1.0f), 5);
+    j.marathon = false;
+    j.special_id[0] = 0;
+
     long lived = j.rp;
     Journal j2; // the new 9-column rows must replay to the same lifetime RP
     journal_init(&j2, lg);

@@ -39,6 +39,24 @@ your own.
   along the terminator; each night lights a different set.
 - **Log everything.** First-time logs pay 5x. The detail quiz pays up to 2x
   more — but only for details you can actually see with your gear tonight.
+- **Chase your personal bests.** Re-logging an object pays real RP again when
+  the view beats your best ever — bigger scope, darker sky, steadier night.
+- **Check the calendar before you plan.** Every night has a featured target
+  ("Tonight's special", x2.5 RP), badges mark meteor peaks (*), comets (c),
+  ISS passes (i), and the March new-moon **Messier Marathon** (M — 2x on every
+  Messier that night). The almanac strip shows what's coming this month.
+- **You choose when to arrive** — sunset, 22:00, 01:00, or 04:00. The pre-dawn
+  sky is next season's preview, and some things (shower radiants, morning
+  planets) only get good after midnight.
+- **The night is a budget.** Chart time never crawls: watch the DARK REMAINING
+  clock and the moonrise countdown. At dawn you get a summary card — and a
+  streak bonus that grows with consecutive nights observed (skip and it resets).
+- **Club membership is booked, not owned.** Dark-site trips cost fuel money;
+  club scope nights are reserved 2+ nights ahead, before the forecast firms up.
+  Clouded out? You get a rain-check voucher.
+- **Work the programs.** The journal's Programs tab tracks observing programs
+  (Messier 25/50/110, lunar, doubles, and more) with RP awards and certificates.
+  Finish all 110 Messiers and something special happens.
 
 ## Files
 

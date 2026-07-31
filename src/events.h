@@ -42,4 +42,7 @@ bool events_comet_on_night(long night, char *id, int idcap, float *mag);
 // Does the night get a good ISS pass?
 bool events_iss_on_night(long night);
 
+// March new-moon window: 2x RP on Messier logs, badged on the calendar (13.8).
+bool events_marathon_night(long night);
+
 #endif
