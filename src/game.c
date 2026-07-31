@@ -15,6 +15,7 @@
 #include "ui.h"
 #include "solarsys.h"
 #include "events.h"
+#include "programs.h"
 #include "audio.h"
 #include "util.h"
 #include <stdio.h>
@@ -27,7 +28,8 @@
 #define GAME_VERSION "demo 0.9"
 
 typedef enum { SCR_MENU, SCR_NEWGAME, SCR_SETTINGS, SCR_CALENDAR, SCR_ALIGN,
-               SCR_SESSION, SCR_SHOP, SCR_JOURNAL, SCR_TRACE } Screen;
+               SCR_SESSION, SCR_SHOP, SCR_JOURNAL, SCR_TRACE,
+               SCR_CEREMONY } Screen;
 
 typedef enum { IT_SCOPE, IT_EP, IT_FILTER, IT_MOUNT, IT_ACC } ItemKind;
 typedef struct {
@@ -271,6 +273,87 @@ static void draw_finder_map(const Catalog *cat, const Dso *d, int ci, Rectangle 
     #undef FM_PROJ
 }
 
+// A completed program's certificate: a small framed plaque (SPEC 13.8).
+static void draw_cert_plaque(Rectangle r, const char *prog, const char *site,
+                             const char *date) {
+    DrawRectangleRec(r, (Color){ 24, 21, 15, 255 });
+    DrawRectangleLinesEx(r, 3, (Color){ 124, 98, 52, 255 });
+    DrawRectangleLinesEx((Rectangle){ r.x + 7, r.y + 7, r.width - 14,
+                                      r.height - 14 }, 1,
+                         (Color){ 92, 74, 44, 255 });
+    int cx = (int)(r.x + r.width / 2);
+    const char *hdr = "FIRST LIGHT  -  OBSERVING PROGRAM";
+    DrawText(hdr, cx - MeasureText(hdr, 10) / 2, (int)r.y + 16, 10,
+             (Color){ 168, 140, 86, 255 });
+    DrawText(prog, cx - MeasureText(prog, 16) / 2, (int)r.y + 34, 16,
+             (Color){ 236, 228, 208, 255 });
+    char who[48];
+    snprintf(who, sizeof who, "the observer at %s",
+             site[0] ? site : "the home site");
+    DrawText(who, cx - MeasureText(who, 10) / 2, (int)r.y + 60, 10,
+             (Color){ 170, 162, 140, 255 });
+    DrawText(date, cx - MeasureText(date, 10) / 2, (int)r.y + 78, 10,
+             (Color){ 200, 170, 100, 255 });
+}
+
+// Journal "Programs" tab: the eight observing programs (progress derived
+// live from the ledger), earned certificates, and the achievement list.
+static void journal_programs_tab(const Programs *pg, const Save *sv) {
+    Color grey = { 150, 158, 175, 255 }, gold = { 235, 210, 140, 255 };
+    Color green = { 110, 170, 110, 255 };
+    int y = 100;
+    for (int i = 0; i < PROGS_N; i++) {
+        const ProgramDef *pd = &PROGS_DEFS[i];
+        bool done = pg->done[i];
+        DrawText(pd->name, 24, y, 14, done ? gold : RAYWHITE);
+        DrawText(TextFormat("%d / %d", pg->count[i], pd->target),
+                 280, y + 2, 12, grey);
+        if (done)
+            DrawText(TextFormat("CERTIFICATE  %s", pg->done_date[i]),
+                     366, y + 2, 12, gold);
+        else
+            DrawText(TextFormat("+%ld RP", pd->reward), 366, y + 2, 12, grey);
+        DrawRectangle(24, y + 20, 330, 7, (Color){ 40, 44, 52, 255 });
+        int fill = (int)(330.0f * (pg->count[i] > pd->target
+                                       ? pd->target : pg->count[i]) / pd->target);
+        DrawRectangle(24, y + 20, fill, 7, done ? gold : green);
+        y += 44;
+    }
+
+    y += 12;
+    DrawText("ACHIEVEMENTS", 24, y, 12, grey);
+    DrawText(TextFormat("(%d RP each)", PROGS_ACH_RP),
+             24 + MeasureText("ACHIEVEMENTS", 12) + 10, y + 2, 10, grey);
+    y += 20;
+    for (int i = 0; i < PROGS_NACH; i++) {
+        int col = i / 5, row = i % 5;
+        int ax = 24 + col * 330, ay = y + row * 17;
+        bool got = pg->ach[i];
+        DrawText(got ? "*" : "-", ax, ay, 10, got ? gold : (Color){ 80, 86, 100, 255 });
+        DrawText(TextFormat("%s - %s", PROGS_ACH[i].name, PROGS_ACH[i].desc),
+                 ax + 14, ay, 10,
+                 got ? (Color){ 220, 210, 180, 255 } : (Color){ 100, 106, 120, 255 });
+    }
+
+    // certificate wall
+    int nc = 0;
+    for (int i = 0; i < PROGS_N; i++) {
+        if (!pg->done[i]) continue;
+        int col = nc % 2, row = nc / 2;
+        draw_cert_plaque((Rectangle){ (float)(692 + col * 276),
+                                      (float)(96 + row * 118), 264, 104 },
+                         PROGS_DEFS[i].name, sv->site,
+                         pg->done_date[i][0] ? pg->done_date[i] : "-");
+        nc++;
+    }
+    if (!nc)
+        DrawText("Complete a program to hang its certificate here.",
+                 700, 110, 12, (Color){ 100, 106, 120, 255 });
+    DrawText(TextFormat("%d night%s in the logbook", pg->nights,
+                        pg->nights == 1 ? "" : "s"),
+             700, (int)GetScreenHeight() - 40, 10, grey);
+}
+
 static int best_scope(unsigned owned);
 static int lowest_power_ep(unsigned owned);
 
@@ -450,6 +533,14 @@ int game_run(Config *cfg, Catalog *cat) {
     float con_need[128];
     compute_con_need(cat, con_need);
 
+    // observing programs + achievements (all derived from the ledger)
+    Programs progs;
+    progs_reset(&progs);
+    Screen cer_from = SCR_CALENDAR;   // Messier 110 ceremony state
+    float cer_t = 0;
+    long cer_nights = 0;
+    double cer_jd = 0;
+
     ChartView chart;
     chart_init(&chart);
 
@@ -502,8 +593,15 @@ int game_run(Config *cfg, Catalog *cat) {
     float trace_flash = 0, trace_done_t = 0;
 
     const char *shot = getenv("STARGAZER_SHOT");
+    int shot_frame = getenv("STARGAZER_SHOT_FRAME")
+                         ? atoi(getenv("STARGAZER_SHOT_FRAME")) : 30;
+    const char *env_log = getenv("STARGAZER_LOG"); // test hook: force-log an id
     bool autosession = getenv("STARGAZER_AUTOSESSION") != NULL;
-    if (getenv("STARGAZER_JOURNAL")) screen = SCR_JOURNAL;
+    const char *env_journal = getenv("STARGAZER_JOURNAL");
+    if (env_journal) {
+        screen = SCR_JOURNAL;
+        if (!strcmp(env_journal, "programs")) jtab = 5;
+    }
     if (autosession) screen = SCR_CALENDAR;
     if (getenv("STARGAZER_MENU_SHOT")) screen = SCR_MENU;
     const char *env_trace = getenv("STARGAZER_TRACE");
@@ -521,12 +619,37 @@ int game_run(Config *cfg, Catalog *cat) {
     int frame = 0;
 
     while (!WindowShouldClose()) {
-        if (shot && ++frame == 30) {
+        frame++;
+        if (shot && frame == shot_frame) {
             TakeScreenshot(shot);
             break;
         }
+        if (env_log && frame == 2) { // after the first (quiet) programs poll
+            journal_award(&journal, now, env_log, 10, "test-hook");
+            env_log = NULL;
+        }
         audio_update(screen == SCR_SESSION, screen == SCR_SESSION && mnt.slewing);
         long rp_avail = journal.rp - sv.rp_spent;
+
+        // observing programs & achievements: derived from the ledger, so a
+        // cheap poll pays out the one-time awards the moment it crosses a
+        // threshold (log, trace, shower, ISS — every path lands here)
+        {
+            int pf = progs_poll(&progs, &journal, cat, &sv, jd > 0 ? jd : now,
+                                cfg->longitude, toast, sizeof toast);
+            if (pf) {
+                toast_t = 6;
+                audio_ding();
+                rp_avail = journal.rp - sv.rp_spent;
+            }
+            if (pf & 2) { // the 110th Messier: the game's ending beat
+                cer_from = screen;
+                cer_t = 0;
+                cer_nights = progs.nights;
+                cer_jd = jd > 0 ? jd : now;
+                screen = SCR_CEREMONY;
+            }
+        }
 
         if (screen == SCR_MENU) {
             // tonight's sky at ~23:00 local; the wobble is bounded so the
@@ -591,12 +714,15 @@ int game_run(Config *cfg, Catalog *cat) {
             float bw = 380, bx2 = mx - bw / 2, by3 = 250;
             static Save peeks[3];
             static bool peek_occ[3];
+            static int peek_certs[3];
             static double peeked_at = -10;
             if (GetTime() - peeked_at > 1.0) { // don't hit the disk per frame
                 for (int sl = 0; sl < 3; sl++) {
-                    char sp2[16];
+                    char sp2[24];
                     snprintf(sp2, sizeof sp2, "save%d.txt", sl + 1);
                     peek_occ[sl] = save_load(&peeks[sl], sp2);
+                    snprintf(sp2, sizeof sp2, "observations%d.csv", sl + 1);
+                    peek_certs[sl] = peek_occ[sl] ? progs_cert_count(sp2) : 0;
                 }
                 peeked_at = GetTime();
             }
@@ -616,6 +742,7 @@ int game_run(Config *cfg, Catalog *cat) {
                         save_load(&sv, save_path);
                         activate_save(cfg, cat, &sv, &journal, con_learned,
                                       &scope_i, &ep_i, &gear, &mnt, &eps, obs_path);
+                        progs_reset(&progs);
                         sel = 0;
                         screen = SCR_CALENDAR;
                     }
@@ -624,6 +751,10 @@ int game_run(Config *cfg, Catalog *cat) {
                         ng_confirm = false;
                         screen = SCR_NEWGAME;
                     }
+                    if (peek_certs[sl - 1] > 0) // the certificate shelf
+                        DrawText(TextFormat("Certificates: %d", peek_certs[sl - 1]),
+                                 (int)(bx2 + bw) + 12, (int)by3 + 17, 10,
+                                 (Color){ 200, 170, 100, 220 });
                 } else {
                     if (ui_button((Rectangle){ bx2, by3, bw, 44 },
                                   TextFormat("%d: empty - begin a new observer", sl))) {
@@ -754,6 +885,7 @@ int game_run(Config *cfg, Catalog *cat) {
                     save_write(&sv, save_path);
                     activate_save(cfg, cat, &sv, &journal, con_learned, &scope_i,
                                   &ep_i, &gear, &mnt, &eps, obs_path);
+                    progs_reset(&progs);
                     have_save = true;
                     sel = 0;
                     screen = SCR_CALENDAR;
@@ -1776,6 +1908,71 @@ int game_run(Config *cfg, Catalog *cat) {
             }
             if (do_back) screen = SCR_CALENDAR;
 
+        } else if (screen == SCR_CEREMONY) {
+            // Messier 110 — the game's quiet ending beat. The night is
+            // paused underneath; dismiss and the session resumes untouched.
+            cer_t += GetFrameTime();
+            float f1 = cer_t < 2.2f ? cer_t / 2.2f : 1.0f;              // title
+            float f2 = cer_t < 1.6f ? 0
+                     : cer_t < 3.8f ? (cer_t - 1.6f) / 2.2f : 1.0f;     // words
+            BeginDrawing();
+            ui_frame_start();
+            ClearBackground((Color){ 3, 4, 8, 255 });
+            int W2 = GetScreenWidth(), H3 = GetScreenHeight();
+            for (int k = 0; k < 160; k++) { // a slow, breathing starfield
+                unsigned hs = fl_avalanche((unsigned)k * 2654435761u + 17u);
+                float sx2 = (hs >> 8 & 0xFFF) / 4095.0f * W2;
+                float sy3 = (hs >> 20 & 0xFFF) / 4095.0f * H3;
+                float tw3 = 0.7f + 0.3f * sinf((float)GetTime()
+                                               * (0.6f + (hs & 7) * 0.25f) + k);
+                unsigned char a2 = (unsigned char)(f1 * tw3 * ((hs & 3) ? 80 : 150));
+                DrawCircleV((Vector2){ sx2, sy3 }, (hs & 3) ? 1.0f : 1.7f,
+                            (Color){ 215, 220, 232, a2 });
+            }
+            int mx2 = W2 / 2, ty5 = H3 / 2 - 120;
+            int tx5 = mx2 - MeasureText(GAME_TITLE, 56) / 2;
+            for (int dx2 = -2; dx2 <= 2; dx2++) // the title screen's glow
+                for (int dy2 = -2; dy2 <= 2; dy2++)
+                    if (dx2 || dy2)
+                        DrawText(GAME_TITLE, tx5 + dx2 * 2, ty5 + dy2 * 2, 56,
+                                 (Color){ 120, 150, 210,
+                                          (unsigned char)(f1 * 16) });
+            DrawText(GAME_TITLE, tx5, ty5, 56,
+                     (Color){ 245, 246, 250, (unsigned char)(f1 * 255) });
+            DrawLineEx((Vector2){ (float)tx5, (float)(ty5 + 68) },
+                       (Vector2){ (float)(tx5 + MeasureText(GAME_TITLE, 56)),
+                                  (float)(ty5 + 68) },
+                       1, (Color){ 120, 140, 180, (unsigned char)(f1 * 160) });
+            unsigned char tb = (unsigned char)(f2 * 255);
+            const char *l1 = "All 110 Messier objects observed";
+            DrawText(l1, mx2 - MeasureText(l1, 16) / 2, ty5 + 96, 16,
+                     (Color){ 235, 210, 140, tb });
+            int cy3, cm3, cd3, chh, cmi, css;
+            astro_jd_to_civil(cer_jd, &cy3, &cm3, &cd3, &chh, &cmi, &css);
+            const char *l2 = TextFormat("%s   .   %04d-%02d-%02d   .   "
+                                        "%ld night%s under the stars",
+                                        sv.site[0] ? sv.site : "observer",
+                                        cy3, cm3, cd3, cer_nights,
+                                        cer_nights == 1 ? "" : "s");
+            DrawText(l2, mx2 - MeasureText(l2, 12) / 2, ty5 + 128, 12,
+                     (Color){ 170, 178, 195, tb });
+            const char *l3 = "Messier catalogued these to avoid them. "
+                             "You went looking.";
+            DrawText(l3, mx2 - MeasureText(l3, 12) / 2, ty5 + 152, 12,
+                     (Color){ 140, 150, 170, tb });
+            if (cer_t > 3.0f) {
+                float pp = 0.6f + 0.4f * sinf((float)GetTime() * 2.0f);
+                const char *l4 = "click to return to the night";
+                DrawText(l4, mx2 - MeasureText(l4, 10) / 2, H3 - 70, 10,
+                         (Color){ 130, 140, 160, (unsigned char)(pp * 200) });
+            }
+            EndDrawing();
+            if (cer_t > 1.0f &&
+                (IsMouseButtonReleased(MOUSE_BUTTON_LEFT) ||
+                 IsKeyPressed(KEY_ESCAPE) || IsKeyPressed(KEY_ENTER) ||
+                 IsKeyPressed(KEY_SPACE)))
+                screen = cer_from;
+
         } else { // SCR_JOURNAL
             bool back = IsKeyPressed(KEY_ESCAPE);
             BeginDrawing();
@@ -1784,8 +1981,8 @@ int game_run(Config *cfg, Catalog *cat) {
             DrawText("OBSERVING JOURNAL", 24, 20, 20, RAYWHITE);
 
             // collections: first 110 dsos are Messier, the rest NGC/IC
-            static const char *JTABS[5] = { "Messier", "NGC", "Moon", "Doubles",
-                                            "Solar system" };
+            static const char *JTABS[6] = { "Messier", "NGC", "Moon", "Doubles",
+                                            "Solar system", "Programs" };
             int nlun = 0;
             const Dso *lund = solarsys_feature_dsos();
             solarsys_features(&nlun);
@@ -1794,26 +1991,37 @@ int game_run(Config *cfg, Catalog *cat) {
                                    cat->dbl_dsos, sold };
             int ncoll[5] = { cat->nmessier, cat->ndsos - cat->nmessier,
                              nlun, cat->ndbls, SOLAR_NBODIES };
-            for (int t = 0; t < 5; t++) {
-                int got2 = 0;
-                for (int i = 0; i < ncoll[t]; i++)
-                    if (journal_ever_logged(&journal, coll[t][i].id)) got2++;
+            for (int t = 0; t < 6; t++) {
+                int got2 = 0, den;
+                if (t < 5) {
+                    den = ncoll[t];
+                    for (int i = 0; i < ncoll[t]; i++)
+                        if (journal_ever_logged(&journal, coll[t][i].id)) got2++;
+                } else { // Programs tab counts certificates earned
+                    den = PROGS_N;
+                    for (int i = 0; i < PROGS_N; i++)
+                        if (progs.done[i]) got2++;
+                }
                 if (ui_button((Rectangle){ (float)(24 + t * 122), 52, 114, 26 },
                               TextFormat(t == jtab ? "[%s %d/%d]" : "%s %d/%d",
-                                         JTABS[t], got2, ncoll[t]))) {
+                                         JTABS[t], got2, den))) {
                     jtab = t;
                     journal_sel = 0;
                 }
             }
-            const Dso *wall = coll[jtab];
-            int nwall = ncoll[jtab];
+            const Dso *wall = jtab < 5 ? coll[jtab] : NULL;
+            int nwall = jtab < 5 ? ncoll[jtab] : 0;
             if (journal_sel >= nwall) journal_sel = 0;
+            if (jtab == 5)
+                journal_programs_tab(&progs, &sv);
             int mdone = 0;
             for (int i = 0; i < nwall; i++)
                 if (journal_ever_logged(&journal, wall[i].id)) mdone++;
-            DrawRectangle(24, 86, 400, 8, (Color){ 40, 44, 52, 255 });
-            DrawRectangle(24, 86, (int)(400.0f * mdone / (nwall ? nwall : 1)),
-                          8, (Color){ 110, 170, 110, 255 });
+            if (jtab < 5) {
+                DrawRectangle(24, 86, 400, 8, (Color){ 40, 44, 52, 255 });
+                DrawRectangle(24, 86, (int)(400.0f * mdone / (nwall ? nwall : 1)),
+                              8, (Color){ 110, 170, 110, 255 });
+            }
 
             // the wall: click to inspect
             int cols = jtab < 2 ? 11 : 4;
@@ -1837,7 +2045,7 @@ int game_run(Config *cfg, Catalog *cat) {
             for (int i = 0; i < cat->ncons && i < 128; i++) if (con_learned[i]) nlearn++;
             int jx = 700;
             DrawText(TextFormat("Constellations learned: %d / %d", nlearn, cat->ncons),
-                     jx, 56, 14, RAYWHITE);
+                     GetScreenWidth() - 264, 58, 12, RAYWHITE);
 
             // ---- selected object detail ----
             if (journal_sel >= 0 && journal_sel < nwall) {
@@ -1935,40 +2143,42 @@ int game_run(Config *cfg, Catalog *cat) {
                 detail_done:;
             }
 
-            int ry2 = 320;
-            DrawText("Recent observations:", 24, ry2 - 20, 12, (Color){ 150, 158, 175, 255 });
-            static char rlines[10][120];
-            static int rshown = 0;
-            static long rkey = -1;
-            long key_now = journal.rp * 1000 + journal.nlogged + slot;
-            if (key_now != rkey) { // re-read only when the logbook changed
-                rkey = key_now;
-                rshown = 0;
-                FILE *jf = fopen(obs_path, "r");
-                if (jf) {
-                    char lines[10][120];
-                    int nl = 0;
-                    char buf[200];
-                    if (fgets(buf, sizeof buf, jf)) {
-                        while (fgets(buf, sizeof buf, jf)) {
-                            char *nlp = strchr(buf, '\n');
-                            if (nlp) *nlp = 0;
-                            snprintf(lines[nl % 10], 120, "%s", buf);
-                            nl++;
+            if (jtab < 5) { // the programs tab uses this space
+                int ry2 = 320;
+                DrawText("Recent observations:", 24, ry2 - 20, 12, (Color){ 150, 158, 175, 255 });
+                static char rlines[10][120];
+                static int rshown = 0;
+                static long rkey = -1;
+                long key_now = journal.rp * 1000 + journal.nlogged + slot;
+                if (key_now != rkey) { // re-read only when the logbook changed
+                    rkey = key_now;
+                    rshown = 0;
+                    FILE *jf = fopen(obs_path, "r");
+                    if (jf) {
+                        char lines[10][120];
+                        int nl = 0;
+                        char buf[200];
+                        if (fgets(buf, sizeof buf, jf)) {
+                            while (fgets(buf, sizeof buf, jf)) {
+                                char *nlp = strchr(buf, '\n');
+                                if (nlp) *nlp = 0;
+                                snprintf(lines[nl % 10], 120, "%s", buf);
+                                nl++;
+                            }
                         }
+                        fclose(jf);
+                        rshown = nl < 10 ? nl : 10;
+                        for (int k = 0; k < rshown; k++)
+                            snprintf(rlines[k], 120, "%s",
+                                     lines[(nl - rshown + k) % 10]);
                     }
-                    fclose(jf);
-                    rshown = nl < 10 ? nl : 10;
-                    for (int k = 0; k < rshown; k++)
-                        snprintf(rlines[k], 120, "%s",
-                                 lines[(nl - rshown + k) % 10]);
                 }
+                for (int k = 0; k < rshown; k++)
+                    DrawText(rlines[k], 24, ry2 + k * 16, 10, (Color){ 170, 178, 195, 255 });
+                if (!rshown)
+                    DrawText("none yet - get outside", 24, ry2, 10,
+                             (Color){ 100, 106, 120, 255 });
             }
-            for (int k = 0; k < rshown; k++)
-                DrawText(rlines[k], 24, ry2 + k * 16, 10, (Color){ 170, 178, 195, 255 });
-            if (!rshown)
-                DrawText("none yet - get outside", 24, ry2, 10,
-                         (Color){ 100, 106, 120, 255 });
 
             if (ui_button((Rectangle){ 24, (float)GetScreenHeight() - 48, 140, 36 }, "Back"))
                 back = true;
