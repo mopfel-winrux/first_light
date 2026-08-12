@@ -17,6 +17,8 @@ jobs:
         run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libx11-dev libgl-dev
       - name: Astronomy math checks
         run: zig build test-astro
+      - name: Journal economy checks
+        run: zig build test-journal
       - name: Linux build
         run: zig build
       - name: Windows cross-build
