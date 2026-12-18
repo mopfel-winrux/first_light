@@ -1537,7 +1537,7 @@ long eyepiece_frame(EyepieceState *e, const Catalog *cat, const Config *cfg,
                 continue;
             }
         } else {
-            DrawText(!focused ? "out of focus!"
+            DrawText(!focused ? "out of focus"
                               : TextFormat("observing %s... x%.1f",
                                            jr->track[i].dso->id, jr->track[i].rate),
                      rx + 28, ty + 8, 10,
@@ -1708,7 +1708,7 @@ long eyepiece_frame(EyepieceState *e, const Catalog *cat, const Config *cfg,
     if (e->stinger_t > 0) {
         e->stinger_t -= GetFrameTime();
         float fade = e->stinger_t > 2.0f ? 1.0f : e->stinger_t / 2.0f;
-        const char *msg = "BEST VIEW YET!";
+        const char *msg = "BEST VIEW YET";
         DrawText(msg, (int)cx - MeasureText(msg, 26) / 2, 84, 26,
                  (Color){ 235, 210, 140, (unsigned char)(255 * fade) });
     }

@@ -57,7 +57,7 @@ static const ShopItem SHOP[] = {
     { IT_SCOPE, 3, 2800,  "the classic light bucket" },
     { IT_SCOPE, 4, 5200,  "serious aperture" },
     { IT_SCOPE, 5, 4200,  "planets and doubles specialist" },
-    { IT_SCOPE, 6, 7000,  "faint-fuzzy endgame glass" },
+    { IT_SCOPE, 6, 7000,  "deep-sky glass to grow old with" },
     { IT_EP, 0, 250,      "lowest power, widest field" },
     { IT_EP, 3, 350,      "high power for steady nights" },
     { IT_EP, 4, 900,      "82-deg immersion, low power" },
@@ -603,7 +603,7 @@ static void journal_programs_tab(const Programs *pg, const Save *sv) {
         nc++;
     }
     if (!nc)
-        DrawText("Complete a program to hang its certificate here.",
+        DrawText("no certificates yet - finish a program and it hangs here",
                  700, 110, 12, (Color){ 100, 106, 120, 255 });
     DrawText(TextFormat("%d night%s in the logbook", pg->nights,
                         pg->nights == 1 ? "" : "s"),
@@ -1183,7 +1183,7 @@ int game_run(Config *cfg, Catalog *cat) {
                         sel = 0;
                         screen = SCR_CALENDAR;
                     }
-                    if (ui_button((Rectangle){ bx2 + bw - 66, by3, 66, 44 }, "reset")) {
+                    if (ui_button((Rectangle){ bx2 + bw - 66, by3, 66, 44 }, "Reset")) {
                         slot = sl;
                         ng_confirm = false;
                         screen = SCR_NEWGAME;
@@ -1322,7 +1322,7 @@ int game_run(Config *cfg, Catalog *cat) {
             snprintf(ng_sp, sizeof ng_sp, "save%d.txt", slot);
             bool ng_occupied = FileExists(ng_sp);
             if (ng_occupied && !ng_confirm) {
-                if (ui_button((Rectangle){ 24, 452, 260, 36 }, "Start (erases current save!)")
+                if (ui_button((Rectangle){ 24, 452, 260, 36 }, "Start (erases this save)")
                     && valid)
                     ng_confirm = true;
             } else {
@@ -1743,7 +1743,7 @@ int game_run(Config *cfg, Catalog *cat) {
                 int gy2 = 76 + 4 * ch;
                 DrawText("* meteor peak (+-1 night, bright = the peak)   "
                          "c comet in the sky   i ISS pass   j Jupiter event   "
-                         "M Messier marathon   CLUB booked night",
+                         "M Messier Marathon   CLUB booked night",
                          24, gy2 + 2, 10, (Color){ 110, 118, 135, 255 });
                 DrawText("THIS MONTH", 24, gy2 + 22, 10, (Color){ 150, 158, 175, 255 });
                 DrawText(TextFormat("next shower peak: %s", alm_shower),
@@ -1891,7 +1891,7 @@ int game_run(Config *cfg, Catalog *cat) {
                         observe_mode = 1;
                     } else {
                         snprintf(toast, sizeof toast,
-                                 "The dark-site trip costs %d RP - not enough",
+                                 "the dark-site trip costs %d RP - not enough",
                                  cfg->darksite_cost_rp);
                         toast_t = 3;
                     }
@@ -1928,7 +1928,7 @@ int game_run(Config *cfg, Catalog *cat) {
                             sv.club_voucher = 0;
                             save_commit(&sv, save_path, mar.active);
                             snprintf(toast, sizeof toast,
-                                     "Club slot confirmed for %d/%d", mm, dd);
+                                     "club slot booked for %d/%d", mm, dd);
                         } else {
                             // the bump has a face (14.B2)
                             static const char *bumps[3] = {
@@ -1937,7 +1937,7 @@ int game_run(Config *cfg, Catalog *cat) {
                                 "P. Suzuki got there first - doubles list",
                             };
                             snprintf(toast, sizeof toast,
-                                     "No club slot that night - %s",
+                                     "no club slot that night - %s",
                                      bumps[fl_hash2((unsigned)day,
                                                     sv.world_seed ^ 0xB0B0u) % 3]);
                         }
@@ -2044,7 +2044,7 @@ int game_run(Config *cfg, Catalog *cat) {
                          GetScreenHeight() - 84, 14, (Color){ 235, 210, 140, 255 });
             }
             if (skip_confirm) {
-                DrawText(TextFormat("Skip %d night%s? They can't be revisited.",
+                DrawText(TextFormat("Skip %d night%s? They don't come back.",
                                     sel, sel == 1 ? "" : "s"),
                          24, GetScreenHeight() - 36, 14, (Color){ 230, 150, 90, 255 });
                 if (ui_button((Rectangle){ 380, (float)(GetScreenHeight() - 42), 110, 28 },
@@ -2117,7 +2117,7 @@ int game_run(Config *cfg, Catalog *cat) {
                             "P. Suzuki is already on doubles.",
                         };
                         snprintf(toast, sizeof toast,
-                                 "Dark-site trip (-%d RP): Bortle %d skies. %s",
+                                 "dark-site trip -%d RP: Bortle %d skies. %s",
                                  cfg->darksite_cost_rp, cfg->darksite_bortle,
                                  ds_who[fl_hash2((unsigned)night,
                                                  sv.world_seed ^ 0xDA12u) % 3]);
@@ -2129,14 +2129,14 @@ int game_run(Config *cfg, Catalog *cat) {
                         if (wx.cloud >= 0.6f) {
                             sv.club_voucher = 1;
                             snprintf(toast, sizeof toast,
-                                     "Clouded out at the club - rain-check "
+                                     "clouded out at the club - rain-check "
                                      "voucher for your next booking");
                         } else {
                             static const char *keyhold[3] = { // 14.B2
                                 "R. Chen", "E. Walsh", "D. Okafor" };
                             snprintf(toast, sizeof toast,
-                                     "Club night - %s left the key out. "
-                                     "The big scopes are in the switcher (T).",
+                                     "club night - %s left the key out. "
+                                     "the big scopes are in the switcher (T)",
                                      keyhold[fl_hash2((unsigned)night,
                                                       sv.world_seed ^ 0xC10Eu) % 3]);
                         }
@@ -2144,8 +2144,8 @@ int game_run(Config *cfg, Catalog *cat) {
                     }
                     if (journal.marathon && toast_t <= 0) {
                         snprintf(toast, sizeof toast,
-                                 "MESSIER MARATHON - 2x RP on every Messier "
-                                 "logged tonight. Run the whole catalog!");
+                                 "MESSIER MARATHON - every Messier pays "
+                                 "double tonight. all 110 are up there");
                         toast_t = 7;
                     }
                     double noon = night + 0.17; // ~local noon in JD terms
@@ -2194,7 +2194,7 @@ int game_run(Config *cfg, Catalog *cat) {
             DrawText("POLAR ALIGNMENT", 24, 20, 20, RAYWHITE);
             DrawText("Adjust the mount's alt/az bolts until Polaris sits in the right spot.",
                      24, 46, 12, (Color){ 150, 158, 175, 255 });
-            DrawText(have_ps ? "The ring is offset from the crosshair ON PURPOSE: Polaris circles"
+            DrawText(have_ps ? "The ring sits off the crosshair on purpose: Polaris circles"
                              : "Without a polar scope you can only guess by centering Polaris (~0.7 deg off).",
                      24, 62, 12, (Color){ 150, 158, 175, 255 });
             if (have_ps)
@@ -2448,10 +2448,10 @@ int game_run(Config *cfg, Catalog *cat) {
             static float cloud_prev = 0;
             // don't stomp an active toast (e.g. the rain-check voucher note)
             if (cloud_prev <= 0.5f && cloud_now > 0.5f && toast_t <= 0) {
-                snprintf(toast, sizeof toast, "Clouds rolling in...");
+                snprintf(toast, sizeof toast, "clouds rolling in...");
                 toast_t = 5;
             } else if (cloud_prev > 0.5f && cloud_now <= 0.5f && cloud_prev > 0) {
-                snprintf(toast, sizeof toast, "Clearing up - back to it!");
+                snprintf(toast, sizeof toast, "clearing up - back to it");
                 toast_t = 5;
             }
             cloud_prev = cloud_now;
@@ -2462,8 +2462,8 @@ int game_run(Config *cfg, Catalog *cat) {
                 && seeing_now < wx.seeing_arcsec - 0.45f) {
                 settle_toast_night = sv.today;
                 snprintf(toast, sizeof toast,
-                         "The air is settling - steady seeing. "
-                         "Good hour for planets and doubles.");
+                         "the air is settling - steady seeing. "
+                         "a good hour for planets and doubles");
                 toast_t = 5;
             }
             // ---- incident deck (SPEC 14 B6): the night develops a texture.
@@ -2911,7 +2911,7 @@ int game_run(Config *cfg, Catalog *cat) {
                         if (met_seen == 8) {
                             long got = journal_award(&journal, jd, shw->name, 60, "naked eye");
                             snprintf(toast, sizeof toast,
-                                     got ? "%s meteor shower observed! +60 RP"
+                                     got ? "%s meteor shower logged  +60 RP"
                                          : "%s putting on a show", shw->name);
                             toast_t = 4;
                         }
@@ -2957,7 +2957,7 @@ int game_run(Config *cfg, Catalog *cat) {
                         long got = journal_award(&journal, jd, "ISS", 40, "naked eye");
                         if (got) {
                             snprintf(toast, sizeof toast,
-                                     "ISS pass logged! +40 RP");
+                                     "ISS pass logged  +40 RP");
                             toast_t = 4;
                         }
                     }
@@ -3116,7 +3116,7 @@ int game_run(Config *cfg, Catalog *cat) {
                             double ha, dec;
                             astro_altaz_to_hadec(alt, az, cfg->latitude, &ha, &dec);
                             mount_goto(&mnt, astro_lst_deg(jd, cfg->longitude) - ha, dec);
-                            snprintf(toast, sizeof toast, "Slewing to %s...",
+                            snprintf(toast, sizeof toast, "slewing to %s...",
                                      target->id);
                             toast_t = 3;
                             goto_open = false;
@@ -3707,14 +3707,14 @@ int game_run(Config *cfg, Catalog *cat) {
                 save_learn(&sv, cn->con);
                 save_commit(&sv, save_path, mar.active);
                 long got = journal_award(&journal, jd, cn->con, 25, "star chart");
-                snprintf(toast, sizeof toast, "%s learned!%s", cn->name,
-                         got ? " +25 RP" : "");
+                snprintf(toast, sizeof toast, "%s learned%s", cn->name,
+                         got ? "  +25 RP" : "");
                 toast_t = 4;
                 audio_sting_trace();
             }
             if (trace_done_t > 0) {
                 trace_done_t -= GetFrameTime();
-                DrawText(TextFormat("%s!", cn->name),
+                DrawText(cn->name,
                          cx - MeasureText(cn->name, 30) / 2, cy - 20, 30,
                          (Color){ 160, 210, 160, 255 });
                 if (trace_done_t <= 0) screen = trace_from;
@@ -3814,13 +3814,13 @@ int game_run(Config *cfg, Catalog *cat) {
 #ifdef STARGAZER_DEMO
                           : !demo_item_allowed(cur) ? "In the full game"
 #endif
-                          : !prereq_ok ? "Needs the previous mount tier"
+                          : !prereq_ok ? "Needs the previous mount first"
                           : rp_avail < cur->price ? "Not enough RP"
                           : armed ? TextFormat("Really buy for %ld RP?", cur->price)
                           : TextFormat("Buy - %ld RP", cur->price)))
                 do_buy = true;
             if (ui_button((Rectangle){ 256, by, 140, 36 }, "Back")) do_back = true;
-            DrawText("club membership unlocks dark-site trips and club scope nights",
+            DrawText("club membership: dark-site trips and club scope nights",
                      420, (int)by + 12, 12, (Color){ 110, 116, 130, 255 });
             EndDrawing();
 

@@ -48,7 +48,7 @@ Setup: copy `zig-out/first-light/` to the test machine. Fresh start = delete
 
 ## 5. Logging & RP
 - [ ] Centering an identified DSO starts the dwell ring; wandering off resets;
-      defocusing PAUSES it and shows "out of focus!".
+      defocusing PAUSES it and shows "out of focus".
 - [ ] Log button appears when ring fills; logging pays RP (first time much
       more than repeats); fainter targets pay more.
 - [ ] `observations.csv` gains a row per log; RP survives quit/relaunch.
@@ -67,7 +67,7 @@ Setup: copy `zig-out/first-light/` to the test machine. Fresh start = delete
 
 ## 7. Shop & progression
 - [ ] Buy flow: row click -> Buy button; button explains blockers ("Not enough
-      RP", "Needs the EQ mount first", "Already owned").
+      RP", "Needs the previous mount first", "Already owned").
 - [ ] Purchases persist; new gear appears in the eyepiece rail lists and the
       session scope/mount buttons; unowned gear never appears in-session.
 - [ ] RP shown = earned - spent, consistent across screens.
@@ -136,7 +136,7 @@ Setup: copy `zig-out/first-light/` to the test machine. Fresh start = delete
 - [ ] Target info card: while observing, the rail below RP shows the object's
       name, type, constellation, mag/size (sep for doubles, km for lunar),
       and a NEW badge on first-time targets.
-- [ ] Meteor showers: on peak nights (Perseids Aug 12!) streaks radiate from
+- [ ] Meteor showers: on peak nights (Perseids, Aug 12) streaks radiate from
       the radiant in chart view after dark; ~8 seen pays +60 RP once per
       shower. Peak nights are never fully clouded out (weather insurance).
 - [ ] ISS: some evenings a bright dot crosses the chart for ~5 min around

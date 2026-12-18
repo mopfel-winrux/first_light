@@ -13,9 +13,9 @@ const ProgramDef PROGS_DEFS[PROGS_N] = {
     { "PROG_M25",     "Messier 25",           250,  25 },
     { "PROG_M50",     "Messier 50",           500,  50 },
     { "PROG_M110",    "Messier 110",         2000, 110 },
-    { "PROG_LUNAR30", "Lunar 30 features",    750,  30 },
-    { "PROG_DBL15",   "Double star 15",       500,  15 },
-    { "PROG_SOLSYS",  "Solar system grand slam", 500, 8 },
+    { "PROG_LUNAR30", "Lunar 30",             750,  30 },
+    { "PROG_DBL15",   "Double Star 15",       500,  15 },
+    { "PROG_SOLSYS",  "Solar System Grand Slam", 500, 8 },
     { "PROG_CON44",   "Constellation 44",     750,  44 },
     { "PROG_CON89",   "Constellation 89",    1500,  89 },
     // SPEC 14 C3: the collection chains beyond Messier, open from night one.
@@ -317,7 +317,7 @@ int progs_poll(Programs *p, Journal *j, const Catalog *cat, const Save *sv,
         if (!quiet) {
             flags |= 1;
             snprintf(out, (size_t)out_cap,
-                     "%s complete! Certificate earned  +%ld RP",
+                     "%s complete - certificate earned  +%ld RP",
                      PROGS_DEFS[i].name, PROGS_DEFS[i].reward);
             if (!strcmp(PROGS_DEFS[i].id, "PROG_M110")) flags |= 2;
         }
