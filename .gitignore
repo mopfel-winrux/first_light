@@ -8,3 +8,5 @@ observations*.csv
 !docs/screenshots/*.png
 settings.cfg
 .claude/
+sim_obs.csv
+sim_year.csv

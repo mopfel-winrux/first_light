@@ -26,12 +26,20 @@ void config_defaults(Config *c) {
     c->sound_volume = 0.7;
     c->music_volume = 0.5;
     c->ambience_volume = 0.8;
-    c->best_view_frac = 0.5;
+    // Year-sim retune (sim_year, 2026-12): PB re-logs were 2/3 of annual
+    // income at 0.5 (every gear jump and steady night re-opened the whole
+    // catalog at 2.5x base); 0.25 keeps the "best view yet" moment at 1.25x.
+    c->best_view_frac = 0.25;
     c->special_mult = 2.5;
     c->rp_glimpse_vis = 0.45;
     c->rp_seen_vis = 0.80;
-    c->rp_glimpse_frac = 0.35;
-    c->rp_seen_frac = 0.70;
+    // The "harder sightings pay more" bonus in journal_log_i scales a
+    // glimpse-tier object by up to ~2.6x BEFORE the tier fraction, so the
+    // shipped 0.35/0.70 paid a glimpsed galaxy ~90% of a held one (SPEC 14
+    // A3 wanted 35%/70%). These fractions restore the intended effective
+    // ratio through that bonus: 0.13 * 2.6 ~ 0.35, 0.30 * 2.3 ~ 0.70.
+    c->rp_glimpse_frac = 0.13;
+    c->rp_seen_frac = 0.30;
     c->rp_multiplier = 1.0;
     c->drift_multiplier = 1.0;
     c->seeing_strength = 1.0;
