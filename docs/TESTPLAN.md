@@ -164,11 +164,51 @@ Setup: copy `zig-out/first-light/` to the test machine. Fresh start = delete
       (comments/unknown keys preserved).
 - [ ] Naked-eye opening: trace constellations for RP; Pleiades/M31/maria/
       showers loggable by eye; no focus slider; buy binos then the 60mm.
-- [ ] Detail quiz: appears on DSO logs; real options match what's actually
-      visible; skipping still logs; multiplier reflected in RP.
+- [ ] Detail spotting (SPEC 14 A1): details emerge in the eyepiece over the
+      dwell (averted vision first, then firm); a faint shimmer marks un-noted
+      details under averted gaze; clicking one adds a "noted:" line (+0.3
+      quality), clicking empty field adds a doubtful note (-0.25); logging
+      works with nothing noted; multiplier (0.6-2.0) reflected in RP + CSV.
+- [ ] Sketching (SPEC 14 A2): Sketch button during a dwell; strokes draw in
+      the field; right-click/Undo removes a stroke; Done saves
+      sketches/<id>_<night>.txt; log gains x1.15; journal detail pane shows
+      the framed sketch with date + Export PNG writes next to the saves.
 - [ ] Atlas gating: without atlases the chart only marks logged objects.
 - [ ] Tonight's Plan: add/remove in journal, live altitudes in session,
       click centers chart + pulsing ring.
+- [ ] Incident deck (SPEC 14 B6): ~1 night in 3 draws one card — dew (humid
+      nights; limit slides down over ~an hour, milky bloom in the eyepiece;
+      a dew heater turns it into a one-line anecdote), battery sag (cold +
+      motor/GoTo: tracking drift doubles after ~3h), headlights (home only:
+      flash + ~10 min of ruined dark adaption), a satellite streak across
+      the eyepiece, wildlife. Toast at onset; a one-liner on the dawn card.
+- [ ] Moonlit content (SPEC 14 C2): calendar shows "j" on evening Jupiter
+      events with a "GRS transits HH:MM tonight" almanac line; logging
+      Jupiter inside the window pays a +50% "jev-" bonus row (not stacking
+      with a Jupiter special). Limb features rotate "well presented" per
+      lunation (x2 on those lunar logs); the comet almanac line is a named
+      storyline (discovered / brightening / best week / fading).
+
+## 14. Messier Marathon (SPEC 14 C1 — new)
+- [ ] Main menu MESSIER MARATHON button opens the briefing: three fixed
+      March new-moon nights (2026-03-19 / 2027-03-08 / 2028-03-26, all
+      shown ~0-1% moon), kit choice (classic 200mm Dob rig, or any occupied
+      save slot's gear), Begin at dusk.
+- [ ] The run: dusk-to-dawn session on the chosen night, always clear,
+      seeing from the normal model, half the usual dwell per log. Top strip:
+      "M n/110", time to dawn, and the three unlogged Messiers setting
+      within 90 min (M74/M77 show up right at dusk — the evening rush).
+- [ ] Esc in the session opens the abandon confirm; abandoning or finishing
+      returns to the menu with the real save reloaded.
+- [ ] Dawn (or End night) shows the score card: big N/110, dusk-to-end
+      times, the ones that got away, best-run line. Best run persists in
+      marathon_best.txt (N + date) next to the saves.
+- [ ] A marathon run NEVER touches save*.txt / observations*.csv (the run
+      journal is in-memory only; checksum the save dir before/after).
+- [ ] Env hooks: STARGAZER_MARATHON=1 jumps to the briefing;
+      STARGAZER_MARATHON_RUN=1 autostarts night 1 with the classic rig;
+      STARGAZER_MARATHON_SKIP_MIN=N starts N sim-minutes past dusk
+      (combine with STARGAZER_SHOT / STARGAZER_AUTOEND as usual).
 
 ## Known gaps — do not file as bugs (M4 remainder)
 - Lunar surface features & terminator gameplay not yet in (Moon is a smooth

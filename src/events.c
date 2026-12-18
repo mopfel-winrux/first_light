@@ -1,5 +1,6 @@
 #include "events.h"
 #include "astro.h"
+#include "solarsys.h"
 #include <math.h>
 #include "util.h"
 #include <stdio.h>
@@ -121,6 +122,160 @@ bool events_marathon_night(long night) {
     bool wax;
     astro_moon_phase(night + 0.35, &frac, &wax);
     return frac < 0.06;
+}
+
+// ---- renewable moonlit content (SPEC 14 C2) ----
+
+// Jupiter System II central meridian, Meeus (1998) ch. 43 low-accuracy
+// model: CM2 = 283.90 + 870.270 * d, d = JD - 2451545.0 — the real
+// 9h55m41s System II rotation (870.270 deg/day). Light-time is ignored
+// (minutes of error; fine for an almanac line). The Great Red Spot's
+// adopted System II longitude: 28 deg at JD 2461041.5 (2026 Jan 1.0),
+// drifting +1.6 deg per 30.44 d — the observed mid-2020s drift rate.
+// Returns the wrapped CM-GRS offset in (-180, 180]; 0 = GRS on the meridian.
+static double jup_grs_delta(double jd) {
+    double cm2 = 283.90 + 870.270 * (jd - 2451545.0);
+    double grs = 28.0 + 1.6 * (jd - 2461041.5) / 30.44;
+    double x = fmod(cm2 - grs, 360.0);
+    if (x < 0) x += 360.0;
+    if (x > 180.0) x -= 360.0;
+    return x;
+}
+
+// Is this moment observable Jupiter time? (dark-ish sky, planet well up)
+static bool jup_obs_ok(double t, double lon_deg, double lat_deg) {
+    double sra, sdec, salt, saz;
+    astro_sun_radec(t, &sra, &sdec);
+    astro_altaz_from_j2000(t, lon_deg, lat_deg, sra, sdec, &salt, &saz);
+    if (salt > -9.0) return false;
+    double jra, jdec, r, delta, jalt, jaz;
+    astro_planet_geo(t, 3 /* Jupiter */, &jra, &jdec, &r, &delta, NULL);
+    astro_altaz_from_j2000(t, lon_deg, lat_deg, jra, jdec, &jalt, &jaz);
+    return jalt > 12.0;
+}
+
+bool events_jupiter_on_night(long night, double lon_deg, double lat_deg,
+                             char *what, int cap, double *t_mid,
+                             double *t0, double *t1) {
+    static const char *GAL[4] = { "Io", "Europa", "Ganymede", "Callisto" };
+    const double STEP = 5.0 / 1440.0;
+    const double N0 = night + 0.45, N1 = night + 1.08;
+
+    // first pass: a GRS meridian transit during observable hours
+    double prev = 0;
+    bool prev_ok = false;
+    for (double t = N0; t <= N1; t += STEP) {
+        if (!jup_obs_ok(t, lon_deg, lat_deg)) { prev_ok = false; continue; }
+        double dl = jup_grs_delta(t);
+        if (prev_ok && prev < 0 && dl >= 0 && dl - prev < 180.0) {
+            double mid = t - STEP + STEP * (prev / (prev - dl));
+            if (what) snprintf(what, (size_t)cap, "GRS transits");
+            if (t_mid) *t_mid = mid;
+            if (t0) *t0 = mid - 40.0 / 1440.0; // the spot shows ~40 min
+            if (t1) *t1 = mid + 40.0 / 1440.0; // either side of center
+            return true;
+        }
+        prev = dl;
+        prev_ok = true;
+    }
+
+    // second pass: a Galilean moon reaching Jupiter's disk (transit or
+    // occultation ingress — both start at the limb, which is the event)
+    int inside[4] = { 0, 0, 0, 0 };
+    bool have_prev = false;
+    for (double t = N0; t <= N1; t += STEP) {
+        if (!jup_obs_ok(t, lon_deg, lat_deg)) { have_prev = false; continue; }
+        float xy[4][2];
+        solarsys_galilean(t, xy);
+        for (int i = 0; i < 4; i++) {
+            int in = xy[i][0] * xy[i][0] + xy[i][1] * xy[i][1] < 1.0f;
+            if (in && !inside[i] && have_prev) { // ingress at the limb
+                if (what)
+                    snprintf(what, (size_t)cap, "%s at Jupiter's limb", GAL[i]);
+                if (t_mid) *t_mid = t;
+                if (t0) *t0 = t - 5.0 / 1440.0;
+                if (t1) *t1 = t + 60.0 / 1440.0; // the crossing takes a while
+                return true;
+            }
+            inside[i] = in;
+        }
+        have_prev = true;
+    }
+    return false;
+}
+
+int events_libration_features(long night, char ids[][16], int max) {
+    // Pseudo-libration (believable, not Meeus): the Moon's limb nods on a
+    // ~27.2-day cycle; each cycle hashes 2-3 limb/near-limb features "well
+    // presented" during a 6-night favorable window. Deterministic in
+    // (night, world_seed); pays first-time-style x2 via journal.libration_ids.
+    double phase = fmod((double)night - 2451545.0, 27.2);
+    long cyc = (long)(((double)night - 2451545.0) / 27.2);
+    unsigned h = fl_hash2((unsigned)cyc, g_seed ^ 0x11B8u);
+    double w0 = (h & 0xFF) / 255.0 * 21.0; // window start inside the cycle
+    if (phase < w0 || phase > w0 + 6.0) return 0;
+
+    int nf;
+    const LunarFeature *lf = solarsys_features(&nf);
+    int limb[40], nl = 0;
+    for (int i = 0; i < nf && nl < 40; i++)
+        if (fabsf(lf[i].lon) > 45.0f || fabsf(lf[i].lat) > 48.0f)
+            limb[nl++] = i;
+    if (nl == 0) return 0;
+
+    int want = 2 + (int)(h >> 9 & 1);
+    if (want > max) want = max;
+    if (want > nl) want = nl;
+    int got = 0;
+    for (int k = 0; k < want; k++) {
+        int pick = (int)(fl_hash2(h, (unsigned)(13 + k)) % (unsigned)nl);
+        while (limb[pick] < 0) pick = (pick + 1) % nl; // dedupe
+        snprintf(ids[got], 16, "%s", lf[limb[pick]].name);
+        limb[pick] = -1;
+        got++;
+    }
+    return got;
+}
+
+bool events_comet_story(long night, char *line, int cap) {
+    // The apparition arc, named. Same cycle math as events_comet; the name
+    // is presentation only — ledger ids stay the stable "Comet NNx" form.
+    // No overlap with the club roster or the mentor: comet discoverers
+    // are strangers from far away, as they should be.
+    static const char *SURNAMES[12] = {
+        "Tanaka", "Ferreira", "Kowalski", "Diaz",  "Novak",  "Mbeki",
+        "Silva",  "Moreau",   "Petrov",   "Hale",  "Bakshi", "Lindqvist",
+    };
+    double jd = night + 0.6;
+    long cyc = (long)((jd - 2460000.0) / 120.0);
+    unsigned h = fl_hash2((unsigned)cyc, g_seed);
+    if ((h & 0xFF) >= 102) return false;
+    double day = jd - 2460000.0 - cyc * 120.0;
+    if (day < 30 || day > 62) return false;
+
+    unsigned hn = fl_hash2(h, 0xC03E7u);
+    const char *nm = SURNAMES[hn % 12];
+    int y, mo, d, hh, mi, s;
+    astro_jd_to_civil(2460000.0 + cyc * 120.0 + 30.0, &y, &mo, &d, &hh, &mi, &s);
+    char desig[16]; // "2026 QK" style half-month letter pair
+    snprintf(desig, sizeof desig, "%d %c%c", y, 'A' + (char)(hn >> 8 & 0xF),
+             'A' + (char)(hn >> 12 & 0xF) + 1);
+
+    double prog = (day - 30.0) / 32.0; // 0..1; mag peaks at 0.5
+    float mag = 8.2f - 3.4f * sinf((float)prog * 3.14159f);
+    if (prog < 0.12)
+        snprintf(line, (size_t)cap, "Comet %s (%s) discovered", desig, nm);
+    else if (prog < 0.4) {
+        int by2, bm2, bd2;
+        astro_jd_to_civil(2460000.0 + cyc * 120.0 + 30.0 + 0.4 * 32.0,
+                          &by2, &bm2, &bd2, &hh, &mi, &s);
+        snprintf(line, (size_t)cap, "Comet %s brightening - best week %d/%d",
+                 nm, bm2, bd2);
+    } else if (prog <= 0.62)
+        snprintf(line, (size_t)cap, "Comet %s at its best (mag %.1f)", nm, mag);
+    else
+        snprintf(line, (size_t)cap, "Comet %s fading (mag %.1f)", nm, mag);
+    return true;
 }
 
 bool events_iss_pass(long night, double *start_jd, double *dur_days,

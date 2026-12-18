@@ -28,9 +28,13 @@ typedef struct {
     float ap_mm, bortle, seeing; // the conditions that set the record
 } BestView;
 
+// Dedup-ledger capacity. Static content is ~600 ids; per-night bonus rows
+// never consume slots (journal_id_is_bonus), so this is lifetime headroom.
+#define JOURNAL_MAX_IDS 2048
+
 typedef struct {
-    char logged_ids[512][16]; // ids ever logged (for first-time bonus)
-    BestView best[512];       // PB per id, index-aligned with logged_ids
+    char logged_ids[JOURNAL_MAX_IDS][16]; // ids ever logged (first-time bonus)
+    BestView best[JOURNAL_MAX_IDS]; // PB per id, index-aligned with logged_ids
     int nlogged;
     long rp;                  // lifetime earned
     Track track[JOURNAL_MAX_TRACK];
@@ -40,9 +44,27 @@ typedef struct {
     float special_mult;       // tonight's-special RP multiplier
     char special_id[16];      // tonight's featured target ("" = none)
     bool marathon;            // March new-moon night: 2x Messier logs (13.8)
+    // Well-presented limb features tonight (SPEC 14 C2 pseudo-libration):
+    // lunar logs of these ids pay first-time-style x2, non-stacking with
+    // the special/marathon multipliers (max wins, same evmult pattern).
+    char libration_ids[3][16];
+    int nlibration;
     bool last_best_view;      // set on a PB re-log; caller shows the stinger
+    // View-quality RP tiers (SPEC 14 A3): a glimpse is not an observation.
+    // Thresholds compare against the track's potential visibility.
+    float rp_glimpse_vis;     // below this: "glimpsed", pays rp_glimpse_frac
+    float rp_seen_vis;        // below this: "seen", pays rp_seen_frac
+    float rp_glimpse_frac;
+    float rp_seen_frac;
+    double rp_multiplier;     // global RP scale (settings.cfg)
+    bool ephemeral;           // in-memory only: never appends to the CSV
+                              // (Marathon Mode runs; defaults false)
     char path[32];            // this save's logbook file
 } Journal;
+
+// Per-night bonus rows (e.g. the retired "streak-N<night>" awards) carry
+// unique ids that pay once but never occupy dedup-ledger slots.
+bool journal_id_is_bonus(const char *id);
 
 void journal_init(Journal *j, const char *path);
 bool journal_ever_logged(const Journal *j, const char *id);

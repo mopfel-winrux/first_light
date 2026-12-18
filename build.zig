@@ -4,6 +4,9 @@ pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
     const os = target.result.os.tag;
+    // std.Build lost its sysroot field in zig 0.17.x dev; take the macOS SDK
+    // path for cross builds as an ordinary option instead (-Dsysroot=...).
+    const sysroot = b.option([]const u8, "sysroot", "macOS SDK path for cross builds");
 
     const cflags = [_][]const u8{
         "-std=gnu11",
@@ -41,13 +44,17 @@ pub fn build(b: *std.Build) void {
         "src/solarsys.c",
         "src/special.c",
         "src/events.c",
+        "src/incidents.c",
         "src/audio.c",
         "src/programs.c",
+        "src/sketch.c",
+        "src/mentor.c",
+        "src/marathon.c",
     };
     const cflags_sandbox = cflags ++ [_][]const u8{"-DSTARGAZER_SANDBOX"};
 
-    const exe = addApp(b, "first-light", &game_sources, &raylib_sources, &cflags, &cflags_x11, target, optimize, os);
-    const sandbox = addApp(b, "first-light-sandbox", &game_sources, &raylib_sources, &cflags_sandbox, &cflags_x11, target, optimize, os);
+    const exe = addApp(b, "first-light", &game_sources, &raylib_sources, &cflags, &cflags_x11, target, optimize, os, sysroot);
+    const sandbox = addApp(b, "first-light-sandbox", &game_sources, &raylib_sources, &cflags_sandbox, &cflags_x11, target, optimize, os, sysroot);
 
     // Everything installs into one shippable folder: zig-out/stargazer/
     // (native and cross-built exes coexist there next to data/ and settings.cfg).
@@ -105,6 +112,24 @@ pub fn build(b: *std.Build) void {
     const jtest_run = b.addRunArtifact(jtest_exe);
     const jtest_step = b.step("test-journal", "Run journal economy checks");
     jtest_step.dependOn(&jtest_run.step);
+
+    // Headless economy probe (no raylib): per-gear-tier loggable counts over
+    // the real visibility model (SPEC 14 A3 balance verification).
+    const probe_mod = b.createModule(.{
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    });
+    probe_mod.addCSourceFiles(.{
+        .files = &.{ "src/probe_vis.c", "src/catalog.c", "src/skymodel.c", "src/optics.c", "src/astro.c" },
+        .flags = &.{ "-std=gnu11", "-fno-sanitize=undefined" },
+    });
+    const probe_exe = b.addExecutable(.{ .name = "probe_vis", .root_module = probe_mod });
+    b.installArtifact(probe_exe);
+    const probe_run = b.addRunArtifact(probe_exe);
+    probe_run.setCwd(b.path("."));
+    const probe_step = b.step("probe-vis", "Print loggable-object counts per gear tier");
+    probe_step.dependOn(&probe_run.step);
 }
 
 fn addApp(
@@ -117,6 +142,7 @@ fn addApp(
     target: std.Build.ResolvedTarget,
     optimize: std.builtin.OptimizeMode,
     os: std.Target.Os.Tag,
+    sysroot: ?[]const u8,
 ) *std.Build.Step.Compile {
     const mod = b.createModule(.{
         .target = target,
@@ -150,8 +176,9 @@ fn addApp(
                 .flags = plat_flags,
                 .language = .objective_c,
             });
-            if (b.sysroot) |sr| {
-                // cross-arch macOS builds need the SDK spelled out
+            // zig 0.17 removed b.sysroot; cross-arch macOS SDK builds now
+            // pass -Dsysroot=<path> (CI builds macOS natively and skips it).
+            if (sysroot) |sr| {
                 mod.addFrameworkPath(.{ .cwd_relative = b.fmt("{s}/System/Library/Frameworks", .{sr}) });
                 mod.addLibraryPath(.{ .cwd_relative = b.fmt("{s}/usr/lib", .{sr}) });
                 mod.addSystemIncludePath(.{ .cwd_relative = b.fmt("{s}/usr/include", .{sr}) });

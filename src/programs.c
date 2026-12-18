@@ -8,14 +8,75 @@
 #include <string.h>
 
 const ProgramDef PROGS_DEFS[PROGS_N] = {
-    { "PROG_M25",     "Messier 25",           250,  25 },
-    { "PROG_M50",     "Messier 50",           500,  50 },
-    { "PROG_M110",    "Messier 110",         2000, 110 },
-    { "PROG_LUNAR30", "Lunar 30 features",    750,  30 },
-    { "PROG_DBL15",   "Double star 15",       500,  15 },
-    { "PROG_SOLSYS",  "Solar system grand slam", 500, 8 },
-    { "PROG_CON44",   "Constellation 44",     750,  44 },
-    { "PROG_CON89",   "Constellation 89",    1500,  89 },
+    { "PROG_M25",     "Messier 25",           250,  25, false },
+    { "PROG_M50",     "Messier 50",           500,  50, false },
+    { "PROG_M110",    "Messier 110",         2000, 110, false },
+    { "PROG_LUNAR30", "Lunar 30 features",    750,  30, false },
+    { "PROG_DBL15",   "Double star 15",       500,  15, false },
+    { "PROG_SOLSYS",  "Solar system grand slam", 500, 8, false },
+    { "PROG_CON44",   "Constellation 44",     750,  44, false },
+    { "PROG_CON89",   "Constellation 89",    1500,  89, false },
+    // SPEC 14 C3: the collection chains after Messier. These award only
+    // once PROG_M110 is in the ledger, so nobody back-fills them early.
+    { "PROG_CALD20",   "Caldwell 20",          400,  20, true },
+    { "PROG_CALD35",   "Caldwell 35",         1200,  35, true },
+    { "PROG_HERSCH40", "Herschel sampler",    1000,  40, true },
+};
+
+// The Caldwell catalogue references NGC/IC objects; these are the members
+// present in dso.csv, with their real Caldwell numbers (northern-visible
+// subset — everything south of dec ~-35 never clears the horizon at 34.7N
+// and is excluded; C69 at -37 scrapes 18 deg and is kept because the object
+// was already in the catalog). Ordered by Caldwell number.
+const CaldwellTag PROGS_CALDWELL[PROGS_NCALDTAGS] = {
+    {  4, "NGC7023" },  // Iris Nebula
+    {  6, "NGC6543" },  // Cat's Eye
+    {  7, "NGC2403" },
+    { 10, "NGC663"  },
+    { 11, "NGC7635" },  // Bubble
+    { 12, "NGC6946" },  // Fireworks
+    { 13, "NGC457"  },  // ET Cluster
+    { 14, "NGC869"  },  // Double Cluster (either half counts)
+    { 14, "NGC884"  },
+    { 15, "NGC6826" },  // Blinking Planetary
+    { 16, "NGC7243" },
+    { 19, "IC5146"  },  // Cocoon
+    { 20, "NGC7000" },  // North America
+    { 22, "NGC7662" },  // Blue Snowball
+    { 23, "NGC891"  },
+    { 25, "NGC2419" },  // Intergalactic Wanderer
+    { 27, "NGC6888" },  // Crescent
+    { 28, "NGC752"  },
+    { 30, "NGC7331" },
+    { 31, "IC405"   },  // Flaming Star
+    { 32, "NGC4631" },  // Whale
+    { 33, "NGC6992" },  // Veil (east)
+    { 34, "NGC6960" },  // Veil (west)
+    { 38, "NGC4565" },  // Needle
+    { 39, "NGC2392" },  // Eskimo
+    { 46, "NGC2261" },  // Hubble's Variable
+    { 47, "NGC6934" },
+    { 50, "NGC2244" },  // Rosette Cluster
+    { 53, "NGC3115" },  // Spindle
+    { 55, "NGC7009" },  // Saturn Nebula
+    { 58, "NGC2360" },  // Caroline's Cluster
+    { 59, "NGC3242" },  // Ghost of Jupiter
+    { 63, "NGC7293" },  // Helix
+    { 64, "NGC2362" },  // Tau CMa Cluster
+    { 65, "NGC253"  },  // Sculptor Galaxy
+    { 69, "NGC6302" },  // Bug Nebula
+};
+
+// Herschel sampler: 40 of the Herschel 400, every one an NGC object that
+// already lives in dso.csv. No wall — a program progress bar only.
+const char *const PROGS_HERSCHEL[PROGS_NHERSCHEL] = {
+    "NGC129",  "NGC225",  "NGC457",  "NGC654",  "NGC663",  "NGC752",
+    "NGC869",  "NGC884",  "NGC891",  "NGC1027", "NGC1342", "NGC1502",
+    "NGC1528", "NGC1647", "NGC2169", "NGC2232", "NGC2244", "NGC2264",
+    "NGC2281", "NGC2301", "NGC2353", "NGC2360", "NGC2362", "NGC2392",
+    "NGC2403", "NGC2423", "NGC2539", "NGC3242", "NGC4565", "NGC6543",
+    "NGC6633", "NGC6709", "NGC6819", "NGC6934", "NGC6940", "NGC6946",
+    "NGC7243", "NGC7331", "NGC7662", "NGC7789",
 };
 
 // Every one of these is checkable from ledger rows alone
@@ -218,11 +279,27 @@ int progs_poll(Programs *p, Journal *j, const Catalog *cat, const Save *sv,
     int con_have = 0;
     for (int i = 0; i < cat->ncons; i++)
         if (save_is_learned(sv, cat->cons[i].con)) con_have++;
+    int cald_have = 0;
+    for (int i = 0; i < PROGS_NCALDTAGS; i++) {
+        if (i > 0 && PROGS_CALDWELL[i].num == PROGS_CALDWELL[i - 1].num)
+            continue; // multi-member number already counted (C14)
+        for (int k = i; k < PROGS_NCALDTAGS &&
+                        PROGS_CALDWELL[k].num == PROGS_CALDWELL[i].num; k++)
+            if (journal_ever_logged(j, PROGS_CALDWELL[k].id)) {
+                cald_have++;
+                break;
+            }
+    }
+    int her_have = 0;
+    for (int i = 0; i < PROGS_NHERSCHEL; i++)
+        if (journal_ever_logged(j, PROGS_HERSCHEL[i])) her_have++;
     p->count[0] = p->count[1] = p->count[2] = nm;
     p->count[3] = lun_have;
     p->count[4] = dbl_have;
     p->count[5] = sol_have;
     p->count[6] = p->count[7] = con_have;
+    p->count[8] = p->count[9] = cald_have;
+    p->count[10] = her_have;
 
     // ---- achievement qualification, from the ledger itself ----
     bool q[PROGS_NACH] = { false };
@@ -234,6 +311,9 @@ int progs_poll(Programs *p, Journal *j, const Catalog *cat, const Save *sv,
     for (int i = 0; i < PROGS_N; i++) {
         p->done[i] = journal_ever_logged(j, PROGS_DEFS[i].id);
         if (p->done[i] || p->count[i] < PROGS_DEFS[i].target) continue;
+        // the post-Messier chains stay locked until the 110th is inked
+        // (PROGS_IDX_M110 precedes them, so done[] is already current)
+        if (PROGS_DEFS[i].post_messier && !p->done[PROGS_IDX_M110]) continue;
         journal_award(j, jd, PROGS_DEFS[i].id, PROGS_DEFS[i].reward,
                       "certificate");
         p->done[i] = true;
@@ -265,6 +345,8 @@ int progs_poll(Programs *p, Journal *j, const Catalog *cat, const Save *sv,
     p->primed = true;
     return flags;
 }
+
+int progs_lifetime_nights(const Programs *p) { return p->nights; }
 
 int progs_cert_count(const char *obs_path) {
     FILE *f = fopen(obs_path, "r");

@@ -26,7 +26,9 @@ typedef struct {
     float afov_deg;
 } Eyepiece;
 
-typedef enum { FILT_NONE, FILT_MOON, FILT_UHC, FILT_OIII, FILT_COUNT } FilterId;
+// Append-only: FilterId indexes persist in save files (owned_filters bits).
+typedef enum { FILT_NONE, FILT_MOON, FILT_UHC, FILT_OIII, FILT_ORANGE,
+               FILT_COUNT } FilterId;
 
 typedef struct {
     const Scope *scope;

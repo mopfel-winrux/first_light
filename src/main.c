@@ -55,7 +55,8 @@ int main(void) {
         SetWindowIcon(ico);
         UnloadImage(ico);
     }
-    audio_init((float)cfg.sound_volume);
+    audio_init((float)cfg.sound_volume, (float)cfg.ambience_volume,
+               (float)cfg.music_volume);
     if (cfg.fullscreen && !IsWindowFullscreen()) {
         // raylib wants the window sized to the monitor before going fullscreen
         int mon = GetCurrentMonitor();

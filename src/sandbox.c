@@ -20,12 +20,17 @@ typedef enum { VIEW_CHART, VIEW_EYEPIECE } View;
 
 // The sandbox: free-running planetarium with every debug affordance. This is
 // the permanent feature-testing playground — the game proper lives in game.c.
-int sandbox_run(Config *cfgp, Catalog *catp) {
+// embedded=true is "Just Observe" (SPEC 14 C7): entered from the game's menu,
+// tonight's real sky (the one legitimate system-clock read — a planetarium is
+// not gameplay), notes to a scratch file instead of a slot's ledger, and ESC
+// on the chart hands the window back to the menu instead of quitting.
+int sandbox_run_mode(Config *cfgp, Catalog *catp, bool embedded) {
     Config cfg = *cfgp;
     Catalog cat = *catp;
 
-    double jd = cfg.start_jd > 0 ? cfg.start_jd
-                                 : astro_jd_from_unix((double)time(NULL));
+    double jd = !embedded && cfg.start_jd > 0
+                    ? cfg.start_jd
+                    : astro_jd_from_unix((double)time(NULL));
     double chart_speed = cfg.time_scale_chart;
     bool paused = false;
     View view = VIEW_CHART;
@@ -34,8 +39,9 @@ int sandbox_run(Config *cfgp, Catalog *catp) {
     chart_init(&chart);
     Mount mnt;
     mount_init(&mnt);
+    mnt.drift_mult = cfg.drift_multiplier;
     Journal journal;
-    journal_init(&journal, "observations.csv");
+    journal_init(&journal, embedded ? "just-observe.csv" : "observations.csv");
     journal.dwell_need_s = cfg.log_dwell_seconds;
 
     // M2 loadout: full tables are in optics.c; shop gating arrives in M3.
@@ -44,9 +50,16 @@ int sandbox_run(Config *cfgp, Catalog *catp) {
     EyepieceState eps;
     eyepiece_init(&eps);
 
-    // Smoke-test hooks: STARGAZER_SHOT=file.png renders 30 frames, saves, exits.
+    // Smoke-test hooks: STARGAZER_SHOT=file.png renders 30 frames, saves, exits
+    // (STARGAZER_FRAMES=N overrides the frame count — long enough for a dwell).
     // STARGAZER_AIM=M13 starts in the eyepiece pointed dead-on at that object.
+    // STARGAZER_MOUSE=x,y pins the cursor (averted-vision checks, headless).
     const char *shot = getenv("STARGAZER_SHOT");
+    const char *env_frames = getenv("STARGAZER_FRAMES");
+    int shot_frame = env_frames ? atoi(env_frames) : 30;
+    int env_mx = -1, env_my = -1;
+    const char *env_mouse = getenv("STARGAZER_MOUSE");
+    if (env_mouse) sscanf(env_mouse, "%d,%d", &env_mx, &env_my);
     const char *aim = getenv("STARGAZER_AIM");
     const char *env_scope = getenv("STARGAZER_SCOPE");
     const char *env_ep = getenv("STARGAZER_EP");
@@ -97,14 +110,16 @@ int sandbox_run(Config *cfgp, Catalog *catp) {
 
     while (!WindowShouldClose()) {
         audio_update(true, mnt.slewing);
-        if (shot && ++frame == 30) {
+        if (shot && ++frame == shot_frame) {
             TakeScreenshot(shot);
             break;
         }
+        if (env_mx >= 0) SetMousePosition(env_mx, env_my);
 
         // ---- shared controls ----
         if (IsKeyPressed(KEY_TAB)) view = view == VIEW_CHART ? VIEW_EYEPIECE : VIEW_CHART;
         if (IsKeyPressed(KEY_ESCAPE) && view == VIEW_EYEPIECE) view = VIEW_CHART;
+        else if (embedded && IsKeyPressed(KEY_ESCAPE)) break; // back to the menu
         if (IsKeyPressed(KEY_E)) {
             ep_i = (ep_i + (IsKeyDown(KEY_LEFT_SHIFT) ? OPTICS_NEYEPIECES - 1 : 1))
                    % OPTICS_NEYEPIECES;
@@ -129,6 +144,7 @@ int sandbox_run(Config *cfgp, Catalog *catp) {
             config_defaults(&cfg);
             config_load(&cfg, "settings.cfg");
             journal.dwell_need_s = cfg.log_dwell_seconds;
+            mnt.drift_mult = cfg.drift_multiplier;
         }
 
         // ---- time ----
@@ -178,14 +194,24 @@ int sandbox_run(Config *cfgp, Catalog *catp) {
             ui_frame_start();
             chart_draw_toggles(&chart, (float)GetScreenWidth() - 190,
                                (float)GetScreenHeight() - 66);
-            char hud[220];
+            char hud[240];
             snprintf(hud, sizeof hud,
                      "%s  x%.0f  [space] pause [1-4] speed [,.] hr [n] day [b] bortle "
                      "[wasd] push scope [right-click] red-dot aim [tab] eyepiece "
-                     "[e] %s [f] %s [t] %s",
+                     "[e] %s [f] %s [t] %s%s",
                      paused ? "PAUSED" : "RUN", speed,
-                     gear.ep->name, OPTICS_FILTER_NAMES[gear.filter], gear.scope->name);
+                     gear.ep->name, OPTICS_FILTER_NAMES[gear.filter], gear.scope->name,
+                     embedded ? " [esc] back to menu" : "");
             DrawText(hud, 12, GetScreenHeight() - 24, 12, (Color){ 170, 170, 190, 200 });
+            if (embedded) { // top-right, clear of the chart's clock box
+                int w1 = MeasureText("JUST OBSERVE", 14);
+                int w2 = MeasureText("tonight's sky - no clock, no score", 10);
+                DrawText("JUST OBSERVE", GetScreenWidth() - w1 - 12, 10, 14,
+                         (Color){ 200, 206, 220, 230 });
+                DrawText("tonight's sky - no clock, no score",
+                         GetScreenWidth() - w2 - 12, 28, 10,
+                         (Color){ 150, 158, 175, 200 });
+            }
         } else {
             EyepieceActions act;
             eyepiece_frame(&eps, &cat, &cfg, &sky, &mnt, &gear, &journal, jd,
@@ -207,4 +233,9 @@ int sandbox_run(Config *cfgp, Catalog *catp) {
     }
 
     return 0;
+}
+
+// The standalone sandbox binary's entry (and the historical name).
+int sandbox_run(Config *cfgp, Catalog *catp) {
+    return sandbox_run_mode(cfgp, catp, false);
 }
