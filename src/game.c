@@ -179,7 +179,7 @@ static double moon_rise_time(double t0, double t1, const Config *cfg) {
     return 0;
 }
 
-static void fmt_dur(double days, char *buf, int cap) {
+void fmt_dur(double days, char *buf, int cap) {
     int mins = (int)(days * 1440.0 + 0.5);
     if (mins < 0) mins = 0;
     snprintf(buf, cap, "%d:%02d", mins / 60, mins % 60);
@@ -194,7 +194,7 @@ static bool logged_before(const Journal *j, int n0, const char *id) {
 
 // Which observing night a ledger timestamp belongs to (same convention as
 // programs.c: sessions run sunset..dawn, all inside [night+0.17, night+1.1)).
-static long night_of_jd(double jd) { return (long)floor(jd - 0.11); }
+#define night_of_jd fl_night_of // one convention, lives in util.h
 
 // Is a ledger row's scope column a real instrument (an eyepiece log), or an
 // award row's source note ("star chart", "streak bonus", ...)?
@@ -267,8 +267,6 @@ static void ledger_stats(const char *path, const Catalog *cat, double jd,
     const Dso *lund = solarsys_feature_dsos();
     solarsys_features(&nlun);
     const Dso *sold = solarsys_dsos(jd); // ids only; the epoch is irrelevant
-    static const char *SHOWER8[8] = { "Quadrantids", "Lyrids", "Eta Aquariids",
-        "Perseids", "Orionids", "Leonids", "Geminids", "Ursids" };
     static char oid[560][16];
     static long olast[560];
     static int ocnt[560];
@@ -299,9 +297,9 @@ static void ledger_stats(const char *path, const Catalog *cat, double jd,
         }
         night_rp += rp; // bonuses count toward the night's total
         int cls = -1;   // 0 dso, 1 lunar, 2 double, 3 solar, 4 event
-        if (!strncmp(id, "Comet ", 6) || !strcmp(id, "ISS")) cls = 4;
-        for (int k = 0; k < 8 && cls < 0; k++)
-            if (!strcmp(id, SHOWER8[k])) cls = 4;
+        if (!strncmp(id, "Comet ", 6) || !strcmp(id, "ISS")
+            || events_is_shower_name(id))
+            cls = 4;
         for (int k = 0; k < SOLAR_NBODIES && cls < 0; k++)
             if (!strcmp(id, sold[k].id)) cls = 3;
         for (int k = 0; k < nlun && cls < 0; k++)
@@ -362,7 +360,7 @@ static void apply_fullscreen(Config *cfg, bool want) {
     cfg->fullscreen = IsWindowFullscreen();
 }
 
-static void fmt_time(double jd, const Config *cfg, char *buf, int cap) {
+void fmt_time(double jd, const Config *cfg, char *buf, int cap) {
     int y, mo, d, h, mi, s;
     double off = astro_local_offset_hours(jd, cfg->longitude, NULL);
     astro_jd_to_civil(jd + off / 24.0, &y, &mo, &d, &h, &mi, &s);
@@ -373,6 +371,15 @@ static void fmt_time(double jd, const Config *cfg, char *buf, int cap) {
 // bright twilight sky (14.C5). Cheap enough to draw at night too.
 static void hud_backdrop(int x, int y, int w, int h) {
     DrawRectangle(x - 6, y - 4, w + 12, h + 8, (Color){ 6, 8, 12, 150 });
+}
+
+// The ONE door to disk for the active save. A marathon run borrows sv
+// (gear/date/seed overwritten), so while it is active nothing may be
+// persisted — every call site passes mar.active, and new code should
+// go through here, never save_write directly.
+static void save_commit(const Save *sv, const char *path, bool marathon) {
+    if (marathon) return;
+    save_write(sv, path);
 }
 
 static void moon_glyph(int x, int y, int r, double frac, bool waxing) {
@@ -927,7 +934,7 @@ int game_run(Config *cfg, Catalog *cat) {
     int sess_nlog0 = 0, sess_learn0 = 0;
     struct { char id[16]; long rp; bool first; } sum_rows[24];
     int sum_nrows = 0, sum_traced = 0;
-    long sum_rp = 0, sum_bonus = 0, sum_best_rp = 0;
+    long sum_rp = 0, sum_best_rp = 0;
     char sum_best[16] = { 0 };
     double sum_dark_used = 0, sum_dark_avail = 0;
     // dawn-summary glow-up (14.C4): best-catch context + the tomorrow hook
@@ -981,9 +988,6 @@ int game_run(Config *cfg, Catalog *cat) {
     if (autosession) screen = SCR_CALENDAR;
     if (getenv("STARGAZER_CALENDAR")) screen = SCR_CALENDAR; // stay for shots
     if (getenv("STARGAZER_MENU_SHOT")) screen = SCR_MENU;
-#ifdef STARGAZER_DEMO
-    if (getenv("STARGAZER_SHOP")) screen = SCR_SHOP; // demo shot rig
-#endif
     if (getenv("STARGAZER_JUSTOBS")) { // smoke hook: straight into C7
         Config jo = *cfg;
         jo.latitude = def_lat;
@@ -1338,7 +1342,7 @@ int game_run(Config *cfg, Catalog *cat) {
                     cfg->home_bortle = sv.bortle;
                     FILE *tf = fopen(obs_path, "w");
                     if (tf) fclose(tf); // fresh logbook
-                    save_write(&sv, save_path);
+                    save_commit(&sv, save_path, mar.active);
                     activate_save(cfg, cat, &sv, &journal, con_learned, &scope_i,
                                   &ep_i, &gear, &mnt, &eps, obs_path);
                     progs_reset(&progs);
@@ -1593,26 +1597,27 @@ int game_run(Config *cfg, Catalog *cat) {
                     // 'j' stays a plan and not wallpaper. Galilean limb
                     // events are rarer and always badge.
                     double jmid2;
-                    char jw2[8];
-                    if (events_jupiter_on_night(sv.today + i, cfg->longitude,
-                                                cfg->latitude, jw2, sizeof jw2,
-                                                &jmid2, NULL, NULL)
-                        && (strncmp(jw2, "GRS", 3) != 0
-                            || jmid2 < sv.today + i + 0.71))
+                    char jw2[32];
+                    bool jev2 = events_jupiter_on_night(sv.today + i,
+                                                        cfg->longitude,
+                                                        cfg->latitude, jw2,
+                                                        sizeof jw2, &jmid2,
+                                                        NULL, NULL);
+                    if (jev2 && (strncmp(jw2, "GRS", 3) != 0
+                                 || jmid2 < sv.today + i + 0.71))
                         badge[i] |= 32;
-                }
-                { // tonight's Jupiter event + well-presented limb features
-                    char jw[32];
-                    double jmid;
-                    alm_jup[0] = alm_libr[0] = 0;
-                    if (events_jupiter_on_night(sv.today, cfg->longitude,
-                                                cfg->latitude, jw, sizeof jw,
-                                                &jmid, NULL, NULL)) {
-                        char jt[8];
-                        fmt_time(jmid, cfg, jt, sizeof jt);
-                        snprintf(alm_jup, sizeof alm_jup, "%s %s tonight",
-                                 jw, jt);
+                    if (i == 0) { // tonight's almanac line: reuse this result
+                        alm_jup[0] = 0;
+                        if (jev2) {
+                            char jt[8];
+                            fmt_time(jmid2, cfg, jt, sizeof jt);
+                            snprintf(alm_jup, sizeof alm_jup, "%s %s tonight",
+                                     jw2, jt);
+                        }
                     }
+                }
+                { // well-presented limb features this week
+                    alm_libr[0] = 0;
                     char lids[3][16];
                     if (events_libration_features(sv.today, lids, 3) > 0)
                         snprintf(alm_libr, sizeof alm_libr,
@@ -1921,7 +1926,7 @@ int game_run(Config *cfg, Catalog *cat) {
                             sv.club_book2 = sv.club_book1;
                             sv.club_book1 = day;
                             sv.club_voucher = 0;
-                            save_write(&sv, save_path);
+                            save_commit(&sv, save_path, mar.active);
                             snprintf(toast, sizeof toast,
                                      "Club slot confirmed for %d/%d", mm, dd);
                         } else {
@@ -2083,7 +2088,7 @@ int game_run(Config *cfg, Catalog *cat) {
                 continue;
             }
             if (do_shop) { screen = SCR_SHOP; shop_sel = 0; continue; }
-            if (do_quit) { save_write(&sv, save_path); screen = SCR_MENU; continue; }
+            if (do_quit) { save_commit(&sv, save_path, mar.active); screen = SCR_MENU; continue; }
             if (do_observe) {
                 if (sel > 0 && !skip_confirm) {
                     skip_confirm = true;
@@ -2341,10 +2346,17 @@ int game_run(Config *cfg, Catalog *cat) {
                 }
             }
 
-            if (mar.active && IsKeyPressed(KEY_ESCAPE) && !in_eyepiece)
-                mar_confirm = !mar_confirm; // marathon: Esc = abandon dialog
-            if (IsKeyPressed(KEY_TAB)) in_eyepiece = !in_eyepiece;
-            if (IsKeyPressed(KEY_ESCAPE) && in_eyepiece) in_eyepiece = false;
+            // one ESC ladder: close the dialog, leave the eyepiece, then
+            // (marathon) the abandon prompt — one meaning per press
+            if (IsKeyPressed(KEY_ESCAPE)) {
+                if (goto_open) goto_open = false;
+                else if (in_eyepiece) in_eyepiece = false;
+                else if (mar.active) mar_confirm = !mar_confirm;
+            }
+            if (IsKeyPressed(KEY_TAB)) {
+                in_eyepiece = !in_eyepiece;
+                goto_open = false; // the dialog never survives a view switch
+            }
             // every gear/speed hotkey is gated on the GoTo dialog, so
             // typing a target name ("mars") never switches equipment
             int gdir = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT)
@@ -2497,7 +2509,7 @@ int game_run(Config *cfg, Catalog *cat) {
                                  ? "the rings. everyone remembers this one."
                                  : "there it is.");
                     if (is_moon) sv.wow_moon = 1; else sv.wow_planet = 1;
-                    save_write(&sv, save_path);
+                    save_commit(&sv, save_path, mar.active);
                     audio_wow();
                 }
             }
@@ -2560,7 +2572,7 @@ int game_run(Config *cfg, Catalog *cat) {
                 // never logged before, that row is its first. Derived from
                 // the ledger itself (programs.c owns the achievement; this is
                 // only the moment).
-                if (ep_got > 0 && !scope_is_eye(gear.scope)) {
+                if (ep_got > 0 && !scope_is_eye(gear.scope) && !mar.active) {
                     int nrows = 0;
                     FILE *ff = fopen(obs_path, "r");
                     if (ff) {
@@ -2584,16 +2596,11 @@ int game_run(Config *cfg, Catalog *cat) {
                 // Jupiter event bonus (SPEC 14 C2): logging Jupiter inside a
                 // GRS-transit / Galilean-limb window pays +50% as a separate
                 // award row — once a night, never stacking with the special.
-                if (ep_got > 0 && jev_t1 > 0 && !jev_paid && jd >= jev_t0
-                    && jd <= jev_t1 && strcmp(journal.special_id, "Jupiter")) {
-                    char last_id[16] = { 0 }, ln3[256];
-                    FILE *lf2 = fopen(obs_path, "r");
-                    if (lf2) {
-                        while (fgets(ln3, sizeof ln3, lf2))
-                            sscanf(ln3, "%*[^,],%15[^,]", last_id);
-                        fclose(lf2);
-                    }
-                    if (!strcmp(last_id, "Jupiter")) {
+                if (ep_got > 0 && jev_t1 > 0 && !jev_paid && !mar.active
+                    && jd >= jev_t0 && jd <= jev_t1
+                    && strcmp(journal.special_id, "Jupiter")) {
+                    // the frame that logged it tells us the id directly
+                    if (!strcmp(act.logged_id, "Jupiter")) {
                         char jid[16];
                         snprintf(jid, sizeof jid, "jev-%ld", sv.today);
                         long jb = ep_got / 2;
@@ -3411,10 +3418,11 @@ int game_run(Config *cfg, Catalog *cat) {
                 // Old "streak-N" ledger rows still replay their RP; the
                 // surfaced counter is the lifetime nights under the stars
                 // (progs_lifetime_nights). Night bookkeeping stays for saves.
+                // sv.streak/last_night are write-only legacy bookkeeping:
+                // old saves carry the keys, nothing reads them anymore
                 if (sv.last_night == night - 1) sv.streak += 1;
                 else if (sv.last_night != night || sv.streak < 1) sv.streak = 1;
                 sv.last_night = night;
-                sum_bonus = 0;
                 audio_sting_dawn(); // the night is over
                 screen = SCR_SUMMARY;
             }
@@ -3497,14 +3505,8 @@ int game_run(Config *cfg, Catalog *cat) {
             // ---- right: the numbers ----
             int rx = 660, ry = 92;
             DrawText("RP EARNED TONIGHT", rx, ry, 10, lab);
-            DrawText(TextFormat("%ld", sum_rp + sum_bonus), rx, ry + 14, 40, gold);
+            DrawText(TextFormat("%ld", sum_rp), rx, ry + 14, 40, gold);
             ry += 66;
-            if (sum_bonus > 0) {
-                DrawText(TextFormat("includes streak bonus +%ld RP (%d nights)",
-                                    sum_bonus, sv.streak), rx, ry, 12,
-                         (Color){ 160, 210, 160, 255 });
-                ry += 22;
-            }
             { // dark hours as a bar: used vs available
                 char used[12], avail[12];
                 fmt_dur(sum_dark_used, used, sizeof used);
@@ -3561,7 +3563,7 @@ int game_run(Config *cfg, Catalog *cat) {
             if (ui_button((Rectangle){ 24, (float)H - 64, 180, 38 },
                           "On to tomorrow") || IsKeyPressed(KEY_ENTER)) {
                 sv.today += 1;
-                save_write(&sv, save_path);
+                save_commit(&sv, save_path, mar.active);
                 screen = SCR_CALENDAR;
                 sel = 0;
             }
@@ -3703,7 +3705,7 @@ int game_run(Config *cfg, Catalog *cat) {
                 trace_done_t = 1.6f;
                 con_learned[trace_con] = true;
                 save_learn(&sv, cn->con);
-                save_write(&sv, save_path);
+                save_commit(&sv, save_path, mar.active);
                 long got = journal_award(&journal, jd, cn->con, 25, "star chart");
                 snprintf(toast, sizeof toast, "%s learned!%s", cn->name,
                          got ? " +25 RP" : "");
@@ -3844,7 +3846,7 @@ int game_run(Config *cfg, Catalog *cat) {
                         break;
                     case IT_ACC:    sv.owned_acc |= 1u << cur->index; break;
                 }
-                save_write(&sv, save_path);
+                save_commit(&sv, save_path, mar.active);
             }
             if (do_back) screen = SCR_CALENDAR;
 
@@ -4246,7 +4248,7 @@ int game_run(Config *cfg, Catalog *cat) {
                               save_has_target(&sv, d->id) ? "Remove from plan"
                                                           : "Add to plan")) {
                     save_toggle_target(&sv, d->id);
-                    save_write(&sv, save_path);
+                    save_commit(&sv, save_path, mar.active);
                 }
 
                 // where it sits in the sky: mini finder chart (leaves the
@@ -4389,6 +4391,6 @@ int game_run(Config *cfg, Catalog *cat) {
     }
 
     if (!mar.active) // a marathon's borrowed sv must never reach the disk
-        save_write(&sv, save_path);
+        save_commit(&sv, save_path, mar.active);
     return 0;
 }

@@ -17,6 +17,11 @@ static inline unsigned fl_hash2(unsigned a, unsigned b) {
     return fl_avalanche(a * 2654435761u ^ (b + 0x9e3779b9u + (a << 6) + (a >> 2)));
 }
 
+// The observing-night a JD belongs to — ONE convention everywhere (ledger
+// buckets, bonuses, sketches, detail seeding). JD is always ~2.46e6, so
+// plain truncation is floor here; 0.11 puts the boundary mid-morning EST.
+static inline long fl_night_of(double jd) { return (long)(jd - 0.11); }
+
 // LCG stream in [0,1).
 static inline float fl_frand(unsigned *st) {
     *st = *st * 1664525u + 1013904223u;

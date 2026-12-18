@@ -57,18 +57,11 @@ static void mar_load_best(int *n, char *date, int cap) {
     fclose(f);
 }
 
-static void mar_fmt_time(double jd, const Config *cfg, char *buf, int cap) {
-    int y, mo, d, h, mi, s;
-    double off = astro_local_offset_hours(jd, cfg->longitude, NULL);
-    astro_jd_to_civil(jd + off / 24.0, &y, &mo, &d, &h, &mi, &s);
-    snprintf(buf, (size_t)cap, "%02d:%02d", h, mi);
-}
-
-static void mar_fmt_dur(double days, char *buf, int cap) {
-    int mins = (int)(days * 1440.0 + 0.5);
-    if (mins < 0) mins = 0;
-    snprintf(buf, (size_t)cap, "%d:%02d", mins / 60, mins % 60);
-}
+// Shared session formatters, defined in game.c (one HH:MM convention).
+void fmt_time(double jd, const Config *cfg, char *buf, int cap);
+void fmt_dur(double days, char *buf, int cap);
+#define mar_fmt_time fmt_time
+#define mar_fmt_dur fmt_dur
 
 // ---------------- briefing ----------------
 
@@ -104,12 +97,15 @@ int marathon_brief_frame(Marathon *m) {
     static Save peeks[3];
     static bool occ[3];
     static double peeked_at = -10;
+    static int bn = -1; // best-run file, read on the same 1 s cadence
+    static char bd[16];
     if (GetTime() - peeked_at > 1.0) {
         for (int sl = 0; sl < 3; sl++) {
             char sp[16];
             snprintf(sp, sizeof sp, "save%d.txt", sl + 1);
             occ[sl] = save_load(&peeks[sl], sp);
         }
+        mar_load_best(&bn, bd, sizeof bd);
         peeked_at = GetTime();
     }
     int gy = 262;
@@ -126,9 +122,6 @@ int marathon_brief_frame(Marathon *m) {
     DrawText("logs come at half the usual dwell tonight. it's a race.",
              24, gy + 12, 10, MAR_GOLD);
 
-    int bn;
-    char bd[16];
-    mar_load_best(&bn, bd, sizeof bd);
     if (bn > 0)
         DrawText(TextFormat("best run: %d / 110   (%s)", bn, bd),
                  24, GetScreenHeight() - 104, 12, MAR_GOLD);
@@ -148,7 +141,13 @@ int marathon_brief_frame(Marathon *m) {
 void marathon_hud(const Marathon *m, const Catalog *cat, const Journal *j,
                   const Config *cfg, double jd, double dawn_jd) {
     (void)m;
-    int n = marathon_count(cat, j);
+    // the 110-id count scans the ledger; recount only when a log landed
+    static int count_key = -1, count_n = 0;
+    if (j->nlogged != count_key) {
+        count_key = j->nlogged;
+        count_n = marathon_count(cat, j);
+    }
+    int n = count_n;
 
     // the three unlogged Messiers setting within 90 min; once per sim-minute
     static long cache_key = -1;

@@ -11,6 +11,7 @@ typedef struct {
     float transparency;   // 0..1
 } Weather;
 
+float weather_summer01(long night); // season term: +1 July, -1 January
 Weather weather_for_night(long night, unsigned world_seed);
 
 // Forecast as seen `today` for `night` (0-2 days ahead). Error grows with

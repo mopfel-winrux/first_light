@@ -37,6 +37,7 @@ bool events_iss_pass(long night, double *start_jd, double *dur_days,
 // Shower whose peak falls within +-1 night; is_peak set on the peak night
 // itself (same night convention as events_weather_insurance).
 const Shower *events_shower_on_night(long night, bool *is_peak);
+bool events_is_shower_name(const char *id); // ledger-id classifier
 // Comet apparition that evening while brighter than ~mag 9; fills id/mag.
 bool events_comet_on_night(long night, char *id, int idcap, float *mag);
 // Does the night get a good ISS pass?

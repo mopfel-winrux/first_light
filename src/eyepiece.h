@@ -53,6 +53,7 @@ typedef struct {
     int cycle_scope;    // -1 prev / +1 next / 0 none
     bool to_chart;
     bool sync_clicked;  // GoTo sync requested with a target centered
+    char logged_id[16]; // id of the last log committed this frame ("" none)
 } EyepieceActions;
 
 // Input + render for one frame. sim_dt is simulation seconds elapsed.

@@ -83,6 +83,15 @@ const Dso *events_comet(double jd) {
     return comet_on ? &comet : NULL;
 }
 
+// Is this ledger id a shower name? Journal rows use the bare shower name
+// as the award id; stats/awards classify through here, so a shower added
+// to SHOWERS is picked up everywhere at once.
+bool events_is_shower_name(const char *id) {
+    for (unsigned i = 0; i < sizeof SHOWERS / sizeof *SHOWERS; i++)
+        if (!strcmp(id, SHOWERS[i].name)) return true;
+    return false;
+}
+
 const Shower *events_shower_on_night(long night, bool *is_peak) {
     // date convention matches events_weather_insurance (night + 0.5), so the
     // badged peak night is exactly the insured one
@@ -160,6 +169,16 @@ bool events_jupiter_on_night(long night, double lon_deg, double lat_deg,
     static const char *GAL[4] = { "Io", "Europa", "Ganymede", "Callisto" };
     const double STEP = 5.0 / 1440.0;
     const double N0 = night + 0.45, N1 = night + 1.08;
+
+    // coarse gate first: if Jupiter never clears the horizon-ish band at
+    // four sample hours, skip ~360 fine ephemeris steps (the calendar
+    // calls this for 29 nights in one frame)
+    {
+        bool any = false;
+        for (double t = N0; t <= N1 && !any; t += 45.0 / 1440.0)
+            any = jup_obs_ok(t, lon_deg, lat_deg);
+        if (!any) return false;
+    }
 
     // first pass: a GRS meridian transit during observable hours
     double prev = 0;

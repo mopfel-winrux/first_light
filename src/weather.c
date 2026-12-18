@@ -4,10 +4,16 @@
 
 static float u01(unsigned h) { return (h >> 8 & 0xFFFFFF) / 16777216.0f; }
 
-Weather weather_for_night(long night, unsigned world_seed) {
-    // Season from day-of-year (night is a JD; JD 2451545 = Jan 1 2000).
+// Season term, +1 mid-July-ish, -1 mid-winter. The single climate knob:
+// incidents (dew/cold gates) and the nightly rolls share it, so retuning
+// the Carolinas happens in exactly one place.
+float weather_summer01(long night) {
     float doy = (float)fmod((double)night - 2451545.0 + 1.0, 365.25);
-    float summer = sinf((doy - 81.0f) / 365.25f * 6.28318f); // +1 mid-July-ish
+    return sinf((doy - 81.0f) / 365.25f * 6.28318f);
+}
+
+Weather weather_for_night(long night, unsigned world_seed) {
+    float summer = weather_summer01(night);
 
     unsigned h = fl_hash2((unsigned)night, world_seed);
     float u1 = u01(h), u2 = u01(fl_hash2(h, 3)), u3 = u01(fl_hash2(h, 7));

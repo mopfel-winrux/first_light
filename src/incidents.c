@@ -18,8 +18,7 @@ Incident incident_for_night(long night, unsigned world_seed, const Weather *w,
 
     // Conditions gate the deck. Humidity proxy: the Carolinas summer (same
     // seasonal term as weather.c) or a hazy night — hazy air is damp air.
-    float doy = (float)fmod((double)night - 2451545.0 + 1.0, 365.25);
-    float summer = sinf((doy - 81.0f) / 365.25f * 6.28318f);
+    float summer = weather_summer01(night);
     bool humid = summer > 0.25f || w->transparency < 0.72f;
     bool cold = summer < -0.15f;
 

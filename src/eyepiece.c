@@ -642,6 +642,7 @@ long eyepiece_frame(EyepieceState *e, const Catalog *cat, const Config *cfg,
     if (act) {
         act->select_ep = -1; act->select_filter = -1; act->to_chart = false;
         act->sync_clicked = false; act->cycle_scope = 0;
+        act->logged_id[0] = 0;
     }
     ui_frame_start();
     ensure_glow_tex();
@@ -697,7 +698,7 @@ long eyepiece_frame(EyepieceState *e, const Catalog *cat, const Config *cfg,
     // ---- detail spotting state (SPEC 14 A1) ----
     // Details belong to the primary tracked target (the info-card one).
     // The calendar night drives the deterministic emergence stagger.
-    long night = (long)floor(jd - 0.17);
+    long night = fl_night_of(jd); // same night convention as the ledger
     det_cx = (float)cx; det_cy = (float)cy; det_Rpx = (float)Rpx;
     if (jr->ntrack == 0) {
         e->det_dso = NULL;
@@ -1527,6 +1528,9 @@ long eyepiece_frame(EyepieceState *e, const Catalog *cat, const Config *cfg,
                 if (!journal_ever_logged(jr, just->id)) log_first = true;
                 earned += journal_log_i(jr, i, jd, l, sky->bortle,
                                         sky->seeing_arcsec, mult);
+                if (act) // the caller needs the id, not a CSV re-read
+                    snprintf(act->logged_id, sizeof act->logged_id, "%s",
+                             just->id);
                 if (just == e->det_dso) e->det_dso = NULL; // rebuild next frame
                 i--; // entry removed; re-examine this slot
                 ty += 30;

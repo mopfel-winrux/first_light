@@ -1,5 +1,7 @@
 #include "programs.h"
 #include "astro.h"
+#include "util.h"
+#include "events.h"
 #include "solarsys.h"
 #include "optics.h"
 #include <limits.h>
@@ -95,10 +97,6 @@ const AchDef PROGS_ACH[PROGS_NACH] = {
 
 void progs_reset(Programs *p) { memset(p, 0, sizeof *p); }
 
-static const char *SHOWER_NAMES[8] = {
-    "Quadrantids", "Lyrids", "Eta Aquariids", "Perseids",
-    "Orionids", "Leonids", "Geminids", "Ursids",
-};
 
 static double wrap180(double a) {
     a = fmod(a + 180.0, 360.0);
@@ -109,7 +107,7 @@ static double wrap180(double a) {
 // Which observing night a ledger timestamp belongs to. Sessions run from
 // sunset (>= night+0.17, the game's "local noon") to dawn (< night+1.1),
 // so shifting back a bit and flooring recovers the night key exactly.
-static long night_of(double jd) { return (long)floor(jd - 0.11); }
+#define night_of fl_night_of // one convention, lives in util.h
 
 // Scan the ledger and derive the achievement qualifications q[] plus the
 // distinct-night count. Award rows (certificates, achievements, traces,
@@ -180,8 +178,7 @@ static void scan_ledger(Programs *p, const Journal *j, const Catalog *cat,
         if (!strncmp(id, "ACH_", 4)) continue;
         if (!strcmp(id, "ISS")) { iss = true; continue; }
         bool skip = false;
-        for (int k = 0; k < 8 && !skip; k++)
-            if (!strcmp(id, SHOWER_NAMES[k])) { shower = true; skip = true; }
+        if (events_is_shower_name(id)) { shower = true; skip = true; }
         for (int k = 0; k < cat->ncons && !skip; k++)
             if (!strcmp(id, cat->cons[k].con)) skip = true; // trace award
         if (skip) continue;

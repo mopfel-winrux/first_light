@@ -413,7 +413,7 @@ void audio_shutdown(void) {
     Sound *all[] = { &s_wind, &s_crick, &s_hum, &s_owl, &s_dog,
                      &s_click, &s_ding, &s_motor, &s_focus, &s_nudge,
                      &s_scratch, &s_first, &s_best, &s_trace, &s_buy,
-                     &s_cert, &s_flight, &s_dawn, &m_menu, &m_cer };
+                     &s_cert, &s_flight, &s_dawn, &s_wow, &m_menu, &m_cer };
     for (unsigned i = 0; i < sizeof all / sizeof *all; i++)
         UnloadSound(*all[i]);
     CloseAudioDevice();
