@@ -141,16 +141,19 @@ int main(int argc, char **argv) {
     memset(&gal, 0, sizeof gal);
     snprintf(gal.id, sizeof gal.id, "NGC891");
     snprintf(gal.type, sizeof gal.type, "GAL");
-    dwell_v(&j, &gal, 0.3f); // glimpsed: base 20 -> 52 hard -> x0.35 -> x5
+    // hardness bonus is TIER-CLAMPED (year-sim fix): a glimpse's bonus is
+    // computed at the seen threshold (0.8), not its raw vis, so the tier
+    // cut isn't cancelled. base 20 -> 46 hard(0.8) -> x0.35 = 16 -> x5.
+    dwell_v(&j, &gal, 0.3f);
     check_l("glimpsed first log pays 0.35x then x5",
-            journal_log_i(&j, 0, jd + 6, &l, 6.0f, 3.0f, 1.0f), 90);
+            journal_log_i(&j, 0, jd + 6, &l, 6.0f, 3.0f, 1.0f), 80);
     Dso gal2;
     memset(&gal2, 0, sizeof gal2);
     snprintf(gal2.id, sizeof gal2.id, "NGC7331");
     snprintf(gal2.type, sizeof gal2.type, "GAL");
-    dwell_v(&j, &gal2, 0.6f); // seen: 48 hard -> x0.7 -> x5
+    dwell_v(&j, &gal2, 0.6f); // seen: 46 hard(clamped) -> x0.7 = 32 -> x5
     check_l("seen first log pays 0.7x then x5",
-            journal_log_i(&j, 0, jd + 6, &l, 6.0f, 3.0f, 1.0f), 165);
+            journal_log_i(&j, 0, jd + 6, &l, 6.0f, 3.0f, 1.0f), 160);
 
     // ---- resolved globular core: 300mm+ pays +25% on GCs ----
     Dso gc;

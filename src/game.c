@@ -30,7 +30,7 @@
 #include <time.h>
 
 #define GAME_TITLE "FIRST LIGHT"
-#define GAME_VERSION "demo 0.9"
+#define GAME_VERSION "v0.9"
 
 // sandbox.c (compiled into both binaries). embedded=true is "Just Observe"
 // (SPEC 14 C7): returns to the caller on ESC instead of owning the window.
@@ -2391,8 +2391,10 @@ int game_run(Config *cfg, Catalog *cat) {
                                                    FILT_COUNT, gdir);
             }
             if (!goto_open && IsKeyPressed(KEY_G) && sv.mount_level >= 3 &&
-                !in_eyepiece)
+                !in_eyepiece) {
                 goto_open = true;
+                while (GetCharPressed() > 0) {} // the G must not type itself
+            }
             { // club scopes come with a person (14.B2): once per scope a
               // night, whoever checked you out on it gets a name.
                 static long club_ck_night = -1;
@@ -2901,7 +2903,7 @@ int game_run(Config *cfg, Catalog *cat) {
                 if (shw && sun_alt < -9) {
                     // ZHR is per sim-hour; scale by time compression
                     double prob = shw->zhr / 3600.0 * speed * GetFrameTime();
-                    unsigned rh = fl_hash2((unsigned)(jd * 86400.0), 3u);
+                    unsigned rh = fl_hash2(fl_jd_ticks(jd), 3u);
                     if ((rh & 0xFFFF) / 65535.0 < prob) {
                         met_az[met_slot] = (rh >> 16 & 0xFF) / 255.0f * 360.0f;
                         met_alt[met_slot] = 25.0f + (rh >> 24) / 255.0f * 50.0f;
@@ -3109,7 +3111,7 @@ int game_run(Config *cfg, Catalog *cat) {
                             toast_t = 3;
                         } else {
                             double perr = goto_synced ? 0.08 : 0.7;
-                            unsigned hs = fl_avalanche((unsigned)(jd * 86400.0));
+                            unsigned hs = fl_avalanche(fl_jd_ticks(jd));
                             double pa = (hs >> 8 & 0xFFFF) / 65535.0 * 6.28318;
                             alt += perr * cos(pa);
                             az += perr * sin(pa);
@@ -4262,7 +4264,11 @@ int game_run(Config *cfg, Catalog *cat) {
             }
 
             if (jtab < 6) { // the programs/stats tabs use this space
-                int ry2 = 320;
+                // below whichever is lower: the fixed anchor or the wall's
+                // last row (NGC/Moon walls run past 320 and were overdrawn)
+                int wall_rows = (nwall + (jtab < 3 ? 10 : 3)) / (jtab < 3 ? 11 : 4);
+                int ry2 = 104 + wall_rows * 18 + 36;
+                if (ry2 < 320) ry2 = 320;
                 DrawText("Recent observations:", 24, ry2 - 20, 12, (Color){ 150, 158, 175, 255 });
                 // humanized rows (14 C5): date / id / RP / note, newest
                 // first — never the raw CSV line

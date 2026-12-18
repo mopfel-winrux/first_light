@@ -1,5 +1,6 @@
 #include "chart.h"
 #include "astro.h"
+#include "util.h"
 #include "raylib.h"
 #include "rlgl.h"
 #include "ui.h"
@@ -118,7 +119,7 @@ void chart_handle_input(ChartView *v, Mount *mnt, const Config *cfg, double jd,
         if (alt > -5.0)
             mount_reddot_point(mnt, az, alt,
                                cfg->reddot_error_deg * (ACC_HAS(owned_acc, ACC_TELRAD) ? 0.5 : 1.0),
-                               (unsigned)(jd * 86400.0));
+                               fl_jd_ticks(jd));
     }
 
     float wheel = GetMouseWheelMove();
