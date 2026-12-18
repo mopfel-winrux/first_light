@@ -33,13 +33,11 @@ void config_defaults(Config *c) {
     c->special_mult = 2.5;
     c->rp_glimpse_vis = 0.45;
     c->rp_seen_vis = 0.80;
-    // The "harder sightings pay more" bonus in journal_log_i scales a
-    // glimpse-tier object by up to ~2.6x BEFORE the tier fraction, so the
-    // shipped 0.35/0.70 paid a glimpsed galaxy ~90% of a held one (SPEC 14
-    // A3 wanted 35%/70%). These fractions restore the intended effective
-    // ratio through that bonus: 0.13 * 2.6 ~ 0.35, 0.30 * 2.3 ~ 0.70.
-    c->rp_glimpse_frac = 0.13;
-    c->rp_seen_frac = 0.30;
+    // View-quality fractions read literally: journal_log_i clamps the
+    // "harder sightings pay more" bonus to the seen tier, so a glimpse
+    // really pays 35% (the year-sim caught the bonus cancelling the cut).
+    c->rp_glimpse_frac = 0.35;
+    c->rp_seen_frac = 0.70;
     c->rp_multiplier = 1.0;
     c->drift_multiplier = 1.0;
     c->seeing_strength = 1.0;

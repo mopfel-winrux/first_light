@@ -154,8 +154,6 @@ long journal_log_i(Journal *j, int i, double jd,
     float vis = j->track[i].vis;
 
     long rp = type_base_rp(d->type);
-    // Harder sightings pay more: barely-visible (score ~0-1) up to triple.
-    if (vis < 3.0f) rp += (long)((3.0f - vis) * rp * 0.6f);
     // View-quality tier (SPEC 14 A3): detection is not an observation. A
     // naked-eye glimpse of M33 must not pay telescope rates; the first-time
     // x5 below applies AFTER this scaling, so coming back with aperture and
@@ -164,6 +162,11 @@ long journal_log_i(Journal *j, int i, double jd,
     // a planet identified or not (their difficulty pay is the vis bonus).
     bool tiered = strcmp(d->type, "DBL") && strcmp(d->type, "LUN")
                && strcmp(d->type, "SOL");
+    // Harder sightings pay more — but the hardness bonus is computed from
+    // the TIER-CLAMPED vis, or a glimpse's giant bonus would cancel its
+    // tier cut (the year-sim showed glimpses paying ~90% of held views).
+    float hvis = tiered && vis < j->rp_seen_vis ? j->rp_seen_vis : vis;
+    if (hvis < 3.0f) rp += (long)((3.0f - hvis) * rp * 0.6f);
     if (tiered) {
         if (vis < j->rp_glimpse_vis) rp = (long)(rp * j->rp_glimpse_frac);
         else if (vis < j->rp_seen_vis) rp = (long)(rp * j->rp_seen_frac);
