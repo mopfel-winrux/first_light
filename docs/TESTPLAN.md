@@ -164,8 +164,15 @@ Setup: copy `zig-out/first-light/` to the test machine. Fresh start = delete
       (comments/unknown keys preserved).
 - [ ] Naked-eye opening: trace constellations for RP; Pleiades/M31/maria/
       showers loggable by eye; no focus slider; buy binos then the 60mm.
-- [ ] Detail quiz: appears on DSO logs; real options match what's actually
-      visible; skipping still logs; multiplier reflected in RP.
+- [ ] Detail spotting (SPEC 14 A1): details emerge in the eyepiece over the
+      dwell (averted vision first, then firm); a faint shimmer marks un-noted
+      details under averted gaze; clicking one adds a "noted:" line (+0.3
+      quality), clicking empty field adds a doubtful note (-0.25); logging
+      works with nothing noted; multiplier (0.6-2.0) reflected in RP + CSV.
+- [ ] Sketching (SPEC 14 A2): Sketch button during a dwell; strokes draw in
+      the field; right-click/Undo removes a stroke; Done saves
+      sketches/<id>_<night>.txt; log gains x1.15; journal detail pane shows
+      the framed sketch with date + Export PNG writes next to the saves.
 - [ ] Atlas gating: without atlases the chart only marks logged objects.
 - [ ] Tonight's Plan: add/remove in journal, live altitudes in session,
       click centers chart + pulsing ring.

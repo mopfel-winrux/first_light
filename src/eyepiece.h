@@ -7,18 +7,40 @@
 #include "skymodel.h"
 #include "mount.h"
 #include "journal.h"
+#include "sketch.h"
+
+// One spottable detail of the primary target (SPEC 14 A1): a real feature of
+// the view that emerges over dwell time and can be clicked ("noted") where it
+// actually sits in the field.
+#define EP_MAX_DETAILS 5
+typedef struct {
+    char label[28];    // "a dark dust lane"
+    int tag;           // placement code (eyepiece.c internal)
+    float emerge;      // dwell fraction at which it becomes perceivable
+    Vector2 pos;       // screen position this frame (valid when on_screen)
+    bool on_screen;    // placed by the renderer this frame
+    bool perceivable;  // emerged + (near threshold) under averted vision
+    bool noted;
+} EpDetail;
 
 typedef struct {
     float focus_pos;    // knob position 0..1
     float focus_sharp;  // where this eyepiece happens to be sharp (changes on swap)
     float wobble_t;     // seeing animation clock
     float stinger_t;    // "BEST VIEW YET" banner countdown
-    // detail-spotting quiz (optional log step)
-    bool quiz_open;
-    const Dso *quiz_dso;
-    int quiz_n;
-    char quiz_label[5][40];
-    bool quiz_real[5], quiz_pick[5];
+    // detail spotting (the observing minigame, SPEC 14 A1)
+    const Dso *det_dso; // primary tracked target the details belong to
+    int det_n;
+    EpDetail det[EP_MAX_DETAILS];
+    int det_bogus;      // notes clicked on empty field
+    // sketching (SPEC 14 A2)
+    bool sketch_open;
+    char sketch_id[16]; // target the open sketch belongs to
+    Sketch sketch;
+    // sketch-exists cache (avoids a stat per frame)
+    char sk_cache_id[16];
+    long sk_cache_night;
+    int sk_cache_have;  // -1 unknown
 } EyepieceState;
 
 void eyepiece_init(EyepieceState *e);

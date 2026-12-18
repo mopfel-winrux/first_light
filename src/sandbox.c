@@ -45,9 +45,16 @@ int sandbox_run(Config *cfgp, Catalog *catp) {
     EyepieceState eps;
     eyepiece_init(&eps);
 
-    // Smoke-test hooks: STARGAZER_SHOT=file.png renders 30 frames, saves, exits.
+    // Smoke-test hooks: STARGAZER_SHOT=file.png renders 30 frames, saves, exits
+    // (STARGAZER_FRAMES=N overrides the frame count — long enough for a dwell).
     // STARGAZER_AIM=M13 starts in the eyepiece pointed dead-on at that object.
+    // STARGAZER_MOUSE=x,y pins the cursor (averted-vision checks, headless).
     const char *shot = getenv("STARGAZER_SHOT");
+    const char *env_frames = getenv("STARGAZER_FRAMES");
+    int shot_frame = env_frames ? atoi(env_frames) : 30;
+    int env_mx = -1, env_my = -1;
+    const char *env_mouse = getenv("STARGAZER_MOUSE");
+    if (env_mouse) sscanf(env_mouse, "%d,%d", &env_mx, &env_my);
     const char *aim = getenv("STARGAZER_AIM");
     const char *env_scope = getenv("STARGAZER_SCOPE");
     const char *env_ep = getenv("STARGAZER_EP");
@@ -98,10 +105,11 @@ int sandbox_run(Config *cfgp, Catalog *catp) {
 
     while (!WindowShouldClose()) {
         audio_update(true, mnt.slewing);
-        if (shot && ++frame == 30) {
+        if (shot && ++frame == shot_frame) {
             TakeScreenshot(shot);
             break;
         }
+        if (env_mx >= 0) SetMousePosition(env_mx, env_my);
 
         // ---- shared controls ----
         if (IsKeyPressed(KEY_TAB)) view = view == VIEW_CHART ? VIEW_EYEPIECE : VIEW_CHART;

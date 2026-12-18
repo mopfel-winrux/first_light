@@ -2571,6 +2571,42 @@ int game_run(Config *cfg, Catalog *cat) {
                                         bv->ap_mm, bv->bortle, bv->seeing),
                              jx + 4, 234, 12, (Color){ 235, 210, 140, 255 });
 
+                // ---- sketch thumbnail (SPEC 14 A2): the journal as notebook ----
+                // newest sketch file for this object, rescanned on selection
+                static int sk_for = -1, sk_tab = -1;
+                static Sketch sk_thumb;
+                static bool sk_ok = false;
+                static long sk_night = -1;
+                if (sk_for != journal_sel || sk_tab != jtab) {
+                    sk_for = journal_sel;
+                    sk_tab = jtab;
+                    char sk_file[128];
+                    sk_night = sketch_find_latest(d->id, sk_file, sizeof sk_file);
+                    sk_ok = sk_night >= 0 && sketch_load(&sk_thumb, sk_file);
+                }
+                bool sk_shown = sk_ok;
+                if (sk_shown) {
+                    Rectangle fr = { (float)(jx + 366), 262, 146, 146 };
+                    DrawRectangleRec(fr, (Color){ 10, 12, 16, 255 });
+                    DrawRectangleLinesEx(fr, 1, (Color){ 96, 88, 66, 255 });
+                    Vector2 cen = { fr.x + fr.width / 2, fr.y + fr.height / 2 };
+                    DrawCircleLines((int)cen.x, (int)cen.y, 66,
+                                    (Color){ 55, 58, 66, 255 });
+                    sketch_draw(&sk_thumb, cen, 66,
+                                (Color){ 205, 208, 215, 230 }, 1.0f);
+                    DrawText(sk_thumb.date[0]
+                                 ? TextFormat("sketched %s", sk_thumb.date)
+                                 : "from the sketchbook",
+                             jx + 366, 414, 10, tx3);
+                    static bool sk_exported = false; // test hook, once per run
+                    if (ui_button((Rectangle){ (float)(jx + 366), 430, 146, 24 },
+                                  "Export PNG") ||
+                        (!sk_exported && getenv("STARGAZER_EXPORT_SKETCH"))) {
+                        sketch_export_png(&sk_thumb, d->id, sk_night);
+                        sk_exported = true;
+                    }
+                }
+
                 // is it observable this evening? (22:00 local on the current day)
                 if (!skybound) goto detail_done;
                 double eve = sv.today + 0.17 + 10.0 / 24.0;
@@ -2600,9 +2636,11 @@ int game_run(Config *cfg, Catalog *cat) {
                     save_write(&sv, save_path);
                 }
 
-                // where it sits in the sky: mini finder chart
+                // where it sits in the sky: mini finder chart (leaves the
+                // right column to the sketch frame when one is displayed)
                 draw_finder_map(cat, d, ci,
-                                (Rectangle){ (float)(jx - 8), 258, 520,
+                                (Rectangle){ (float)(jx - 8), 258,
+                                             sk_shown ? 362.0f : 520.0f,
                                              (float)GetScreenHeight() - 258 - 60 });
                 detail_done:;
             }
