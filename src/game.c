@@ -16,6 +16,7 @@
 #include "solarsys.h"
 #include "special.h"
 #include "events.h"
+#include "incidents.h"
 #include "programs.h"
 #include "audio.h"
 #include "util.h"
@@ -719,6 +720,15 @@ int game_run(Config *cfg, Catalog *cat) {
     int sum_notes = 0;                // logs with detail notes (quality > 1)
     char tom_special[64] = { 0 }, tom_moon[64] = { 0 };
     char tom_event[80] = { 0 }, tom_sugg[80] = { 0 };
+    // incident deck (SPEC 14 B6) + Jupiter events (14 C2), per session
+    Incident inc = { INC_NONE, false, 0, 0, 0, 1.0f };
+    IncidentNow inow = { 0, 1.0f, false, false };
+    bool inc_toasted = false, sat_shown = false;
+    float sat_t = 0;                  // satellite streak, real seconds left
+    char sum_incident[64] = { 0 };    // dawn-summary note when one fired
+    char jev_what[40] = { 0 };        // "GRS transits" etc., "" = none
+    double jev_t0 = 0, jev_t1 = 0;    // tonight's Jupiter-event bonus window
+    bool jev_paid = false;
     // constellation trace mini-game state
     int trace_con = -1;
     float tn_x[48], tn_y[48];          // node screen coords
@@ -1153,7 +1163,9 @@ int game_run(Config *cfg, Catalog *cat) {
             // event badges + almanac (13.6), recomputed when the month scrolls
             static long badge_day = -1;
             static unsigned char badge[28]; // 1 shower, 2 peak, 4 comet, 8 ISS
-            static char alm_shower[48], alm_comet[40], alm_moon[24];
+                                            // 16 marathon, 32 Jupiter (14 C2)
+            static char alm_shower[48], alm_comet[72], alm_moon[24];
+            static char alm_jup[56], alm_libr[48]; // 14 C2: tonight's lines
             if (badge_day != sv.today) {
                 badge_day = sv.today;
                 for (int i = 0; i < 28; i++) {
@@ -1165,6 +1177,36 @@ int game_run(Config *cfg, Catalog *cat) {
                         badge[i] |= 4;
                     if (events_iss_on_night(sv.today + i)) badge[i] |= 8;
                     if (events_marathon_night(sv.today + i)) badge[i] |= 16;
+                    // Jupiter badge (14 C2): near opposition a GRS transit
+                    // happens most nights (9h55m rotation vs a 13h night) —
+                    // badge only the convenient ones, before ~1am local, so
+                    // 'j' stays a plan and not wallpaper. Galilean limb
+                    // events are rarer and always badge.
+                    double jmid2;
+                    char jw2[8];
+                    if (events_jupiter_on_night(sv.today + i, cfg->longitude,
+                                                cfg->latitude, jw2, sizeof jw2,
+                                                &jmid2, NULL, NULL)
+                        && (strncmp(jw2, "GRS", 3) != 0
+                            || jmid2 < sv.today + i + 0.71))
+                        badge[i] |= 32;
+                }
+                { // tonight's Jupiter event + well-presented limb features
+                    char jw[32];
+                    double jmid;
+                    alm_jup[0] = alm_libr[0] = 0;
+                    if (events_jupiter_on_night(sv.today, cfg->longitude,
+                                                cfg->latitude, jw, sizeof jw,
+                                                &jmid, NULL, NULL)) {
+                        char jt[8];
+                        fmt_time(jmid, cfg, jt, sizeof jt);
+                        snprintf(alm_jup, sizeof alm_jup, "%s %s tonight",
+                                 jw, jt);
+                    }
+                    char lids[3][16];
+                    if (events_libration_features(sv.today, lids, 3) > 0)
+                        snprintf(alm_libr, sizeof alm_libr,
+                                 "%s presented well this week", lids[0]);
                 }
                 int ay2, am2, ad2, ah2, ai2, as2;
                 snprintf(alm_shower, sizeof alm_shower, "none soon");
@@ -1179,12 +1221,9 @@ int game_run(Config *cfg, Catalog *cat) {
                              sh->name, am2, ad2, sh->zhr);
                     break;
                 }
-                char cid[16];
-                float cmag;
-                if (events_comet_on_night(sv.today, cid, sizeof cid, &cmag))
-                    snprintf(alm_comet, sizeof alm_comet, "%s at mag %.1f", cid, cmag);
-                else
-                    snprintf(alm_comet, sizeof alm_comet, "none in the sky");
+                // comet storyline (14 C2): the named apparition arc's phase
+                if (!events_comet_story(sv.today, alm_comet, sizeof alm_comet))
+                    snprintf(alm_comet, sizeof alm_comet, "no comet in the sky");
                 double bestfr = 2.0;
                 long bestd = sv.today;
                 for (int k = 0; k < 31; k++) { // nightly illumination minimum
@@ -1239,6 +1278,11 @@ int game_run(Config *cfg, Catalog *cat) {
                     DrawText("CLUB", cx + 8, cy + ch - 24, 10, (Color){ 120, 180, 130, 230 });
                 if (badge[i]) { // event glyphs, bottom-right corner (13.6)
                     int bx3 = cx + cw - 16;
+                    if (badge[i] & 32) { // Jupiter event (14 C2)
+                        DrawText("j", bx3, cy + ch - 22, 10,
+                                 (Color){ 205, 170, 125, 230 });
+                        bx3 -= 10;
+                    }
                     if (badge[i] & 16) {
                         DrawText("M", bx3, cy + ch - 22, 10,
                                  (Color){ 225, 185, 105, 255 });
@@ -1263,15 +1307,22 @@ int game_run(Config *cfg, Catalog *cat) {
             {
                 int gy2 = 76 + 4 * ch;
                 DrawText("* meteor peak (+-1 night, bright = the peak)   "
-                         "c comet in the sky   i ISS pass   M Messier marathon   "
-                         "CLUB booked night",
+                         "c comet in the sky   i ISS pass   j Jupiter event   "
+                         "M Messier marathon   CLUB booked night",
                          24, gy2 + 2, 10, (Color){ 110, 118, 135, 255 });
                 DrawText("THIS MONTH", 24, gy2 + 22, 10, (Color){ 150, 158, 175, 255 });
                 DrawText(TextFormat("next shower peak: %s", alm_shower),
                          24, gy2 + 38, 12, (Color){ 200, 175, 110, 255 });
-                DrawText(TextFormat("comet: %s", alm_comet),
-                         360, gy2 + 38, 12, (Color){ 130, 190, 180, 255 });
+                DrawText(alm_comet, 360, gy2 + 38, 12,
+                         (Color){ 130, 190, 180, 255 });
                 DrawText(alm_moon, 660, gy2 + 38, 12, (Color){ 170, 178, 195, 255 });
+                // tonight's moonlit-content lines (14 C2), when there are any
+                if (alm_jup[0])
+                    DrawText(alm_jup, 24, gy2 + 54, 12,
+                             (Color){ 205, 170, 125, 255 });
+                if (alm_libr[0])
+                    DrawText(alm_libr, 360, gy2 + 54, 12,
+                             (Color){ 180, 185, 200, 255 });
             }
 
             // right panel: selected night detail
@@ -1635,7 +1686,25 @@ int game_run(Config *cfg, Catalog *cat) {
                     sess_csv0 = ftell(cf);
                     fclose(cf);
                 }
+                // tonight's incident card (SPEC 14 B6) + Jupiter event window
+                // and libration picks (14 C2) — all deterministic per night
+                inc = incident_for_night(sv.today, sv.world_seed, &wx,
+                                         observe_mode == 0, sv.mount_level,
+                                         sv.owned_acc);
+                inc_toasted = sat_shown = false;
+                sat_t = 0;
+                sum_incident[0] = 0;
+                jev_what[0] = 0;
+                jev_t0 = jev_t1 = 0;
+                jev_paid = false;
+                events_jupiter_on_night(sv.today, cfg->longitude, cfg->latitude,
+                                        jev_what, sizeof jev_what, NULL,
+                                        &jev_t0, &jev_t1);
+                journal.nlibration = events_libration_features(
+                    sv.today, journal.libration_ids, 3);
                 // test hooks (screenshot rigs; same spirit as AUTOSESSION)
+                if (getenv("STARGAZER_JUMP_H")) // jump N hours into the night
+                    jd += atof(getenv("STARGAZER_JUMP_H")) / 24.0;
                 if (getenv("STARGAZER_EYEPIECE")) in_eyepiece = true;
                 if (getenv("STARGAZER_PAUSE")) paused = true;
                 if (getenv("STARGAZER_FLIGHT")) { // banner render check
@@ -1725,6 +1794,20 @@ int game_run(Config *cfg, Catalog *cat) {
                          "Good hour for planets and doubles.");
                 toast_t = 5;
             }
+            // ---- incident deck (SPEC 14 B6): the night develops a texture.
+            // Onset toast once (the satellite announces itself only when the
+            // streak actually crosses the field, below); effects per frame.
+            if (inc.kind != INC_NONE && !inc_toasted && jd >= inc.onset_jd) {
+                inc_toasted = true;
+                if (inc.kind != INC_SATELLITE) {
+                    snprintf(toast, sizeof toast, "%s", incident_toast(&inc));
+                    toast_t = 6;
+                }
+            }
+            incident_apply(&inc, jd, &inow);
+            // battery sag doubles the drive's drift; manual modes unaffected
+            mnt.drift_mult = cfg->drift_multiplier *
+                             (mnt.mode == MOUNT_EQ_TRACK ? inow.drift_mult : 1.0f);
             Optics optics = optics_derive(&gear, cfg->realistic_orientation);
 
             // ---- guaranteed first wow (14.B4): the first time the Moon or a
@@ -1798,7 +1881,9 @@ int game_run(Config *cfg, Catalog *cat) {
                 .dso_vis_offset = (float)cfg->dso_vis_offset,
                 .moon_alt_deg = (float)moon_alt,
                 .moon_illum = sol0[0].illum,
-                .limit_bonus_mag = ACC_HAS(sv.owned_acc, ACC_CHAIR) ? 0.2f : 0,
+                // chair steadiness, minus tonight's incident (dew/headlights)
+                .limit_bonus_mag = (ACC_HAS(sv.owned_acc, ACC_CHAIR) ? 0.2f : 0)
+                                   - inow.lim_penalty_mag,
             };
 
             bool over = jd >= night_end;
@@ -1834,6 +1919,75 @@ int game_run(Config *cfg, Catalog *cat) {
                         snprintf(flight_scope, sizeof flight_scope, "%s",
                                  gear.scope->name);
                         audio_sting_firstlight();
+                    }
+                }
+                // Jupiter event bonus (SPEC 14 C2): logging Jupiter inside a
+                // GRS-transit / Galilean-limb window pays +50% as a separate
+                // award row — once a night, never stacking with the special.
+                if (ep_got > 0 && jev_t1 > 0 && !jev_paid && jd >= jev_t0
+                    && jd <= jev_t1 && strcmp(journal.special_id, "Jupiter")) {
+                    char last_id[16] = { 0 }, ln3[256];
+                    FILE *lf2 = fopen(obs_path, "r");
+                    if (lf2) {
+                        while (fgets(ln3, sizeof ln3, lf2))
+                            sscanf(ln3, "%*[^,],%15[^,]", last_id);
+                        fclose(lf2);
+                    }
+                    if (!strcmp(last_id, "Jupiter")) {
+                        char jid[16];
+                        snprintf(jid, sizeof jid, "jev-%ld", sv.today);
+                        long jb = ep_got / 2;
+                        if (jb < 5) jb = 5;
+                        if (journal_award(&journal, jd, jid, jb,
+                                          "jupiter event") > 0) {
+                            jev_paid = true;
+                            snprintf(toast, sizeof toast,
+                                     "%s - +%ld RP event bonus", jev_what, jb);
+                            toast_t = 5;
+                        }
+                    }
+                }
+                { // incident overlays (SPEC 14 B6), over the view circle
+                    int vW = GetScreenWidth(), vH = GetScreenHeight();
+                    float ecx = (vW - 250) / 2.0f, ecy = vH / 2.0f;
+                    float eR = (ecx < ecy ? ecx : ecy) - 18.0f;
+                    if (inow.bloom) { // dewed optics: a soft milky bloom
+                        float p = inow.lim_penalty_mag / 0.8f;
+                        if (p > 1) p = 1;
+                        DrawCircleGradient((int)ecx, (int)ecy, eR,
+                                           (Color){ 185, 200, 215,
+                                                    (unsigned char)(16 * p) },
+                                           (Color){ 185, 200, 215,
+                                                    (unsigned char)(66 * p) });
+                    }
+                    // the satellite crosses once, only if you're at the glass
+                    if (inow.sat_window && !sat_shown) {
+                        sat_shown = true;
+                        sat_t = 8.0f; // real-time seconds across the field
+                        snprintf(toast, sizeof toast, "%s",
+                                 incident_toast(&inc));
+                        toast_t = 4;
+                    }
+                    if (sat_t > 0) {
+                        sat_t -= GetFrameTime();
+                        unsigned sh2 = fl_hash2((unsigned)sv.today,
+                                                sv.world_seed ^ 0x5A7u);
+                        float th = (sh2 & 0xFF) / 255.0f * 6.28318f;
+                        float off = ((sh2 >> 8 & 0xFF) / 255.0f - 0.5f)
+                                    * 0.8f * eR;
+                        float dxs = cosf(th), dys = sinf(th);
+                        float mx2 = ecx - dys * off, my2 = ecy + dxs * off;
+                        float half = sqrtf(fmaxf(0.0f, eR * eR - off * off));
+                        float us = 1.0f - sat_t / 8.0f;
+                        for (int k2 = 0; k2 < 6; k2++) { // point + fading trail
+                            float ub = us - k2 * 0.014f;
+                            if (ub < 0) break;
+                            float bx3 = mx2 + dxs * (ub * 2 - 1) * half;
+                            float by3 = my2 + dys * (ub * 2 - 1) * half;
+                            DrawCircle((int)bx3, (int)by3, k2 ? 1.3f : 2.2f,
+                                       (Color){ 235, 240, 250,
+                                                (unsigned char)(230 - k2 * 36) });
+                        }
                     }
                 }
                 // the first-wow line, under the view circle, understated
@@ -2321,6 +2475,12 @@ int game_run(Config *cfg, Catalog *cat) {
             if (cloud_now > 0.15f)
                 DrawRectangle(0, 0, GetScreenWidth(), GetScreenHeight(),
                               (Color){ 120, 124, 132, (unsigned char)(cloud_now * cloud_now * 150) });
+            // headlights (14 B6): the sweep itself, while the dazzle is full
+            if (inc.kind == INC_HEADLIGHTS && inow.lim_penalty_mag > 1.3f)
+                DrawRectangle(0, 0, GetScreenWidth(), GetScreenHeight(),
+                              (Color){ 215, 218, 225,
+                                       (unsigned char)((inow.lim_penalty_mag
+                                                        - 1.3f) * 5.0f * 80) });
             EndDrawing();
 
             if (over) {
@@ -2470,6 +2630,12 @@ int game_run(Config *cfg, Catalog *cat) {
                                  "%s well placed all evening - still unlogged",
                                  pick->id);
                 }
+                // incident note for the summary's left column (14 B6): only
+                // if it actually fired before dawn (the satellite only if seen)
+                if (inc.kind != INC_NONE && jd >= inc.onset_jd
+                    && (inc.kind != INC_SATELLITE || sat_shown))
+                    snprintf(sum_incident, sizeof sum_incident, "%s",
+                             incident_summary_note(&inc));
                 sum_traced = -sess_learn0;
                 for (int ci = 0; ci < cat->ncons && ci < 128; ci++)
                     if (con_learned[ci]) sum_traced++;
@@ -2559,6 +2725,11 @@ int game_run(Config *cfg, Catalog *cat) {
             if (sum_notes > 0) {
                 DrawText(TextFormat("logs with detail notes: %d", sum_notes),
                          24, ly, 12, lab);
+                ly += 18;
+            }
+            if (sum_incident[0]) { // tonight's incident, remembered (14 B6)
+                DrawText(sum_incident, 24, ly, 12,
+                         (Color){ 205, 170, 140, 255 });
                 ly += 18;
             }
 

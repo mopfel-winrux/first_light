@@ -18,7 +18,8 @@ static int logged_index(const Journal *j, const char *id) {
 }
 
 bool journal_id_is_bonus(const char *id) {
-    return !strncmp(id, "streak-", 7); // per-night bonus rows of older builds
+    return !strncmp(id, "streak-", 7)  // per-night bonus rows of older builds
+        || !strncmp(id, "jev-", 4);    // Jupiter-event night bonus (14 C2)
 }
 
 // Register id as logged; PB starts unset until an eyepiece row lands.
@@ -200,6 +201,11 @@ long journal_log_i(Journal *j, int i, double jd,
     if (j->marathon && d->id[0] == 'M' && d->id[1] >= '0' && d->id[1] <= '9'
         && evmult < 2.0f)
         evmult = 2.0f;
+    // A well-presented limb feature (14 C2 libration rotation) pays x2.
+    if (!strcmp(d->type, "LUN"))
+        for (int li = 0; li < j->nlibration; li++)
+            if (!strcmp(d->id, j->libration_ids[li]) && evmult < 2.0f)
+                evmult = 2.0f;
     rp = (long)(rp * evmult);
     rp = (long)(rp * j->rp_multiplier); // global economy scale (settings.cfg)
     if (rp < 1) rp = 1;

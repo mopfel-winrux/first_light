@@ -176,6 +176,18 @@ Setup: copy `zig-out/first-light/` to the test machine. Fresh start = delete
 - [ ] Atlas gating: without atlases the chart only marks logged objects.
 - [ ] Tonight's Plan: add/remove in journal, live altitudes in session,
       click centers chart + pulsing ring.
+- [ ] Incident deck (SPEC 14 B6): ~1 night in 3 draws one card — dew (humid
+      nights; limit slides down over ~an hour, milky bloom in the eyepiece;
+      a dew heater turns it into a one-line anecdote), battery sag (cold +
+      motor/GoTo: tracking drift doubles after ~3h), headlights (home only:
+      flash + ~10 min of ruined dark adaption), a satellite streak across
+      the eyepiece, wildlife. Toast at onset; a one-liner on the dawn card.
+- [ ] Moonlit content (SPEC 14 C2): calendar shows "j" on evening Jupiter
+      events with a "GRS transits HH:MM tonight" almanac line; logging
+      Jupiter inside the window pays a +50% "jev-" bonus row (not stacking
+      with a Jupiter special). Limb features rotate "well presented" per
+      lunation (x2 on those lunar logs); the comet almanac line is a named
+      storyline (discovered / brightening / best week / fading).
 
 ## Known gaps — do not file as bugs (M4 remainder)
 - Lunar surface features & terminator gameplay not yet in (Moon is a smooth
