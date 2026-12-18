@@ -164,6 +164,12 @@ static void fmt_time(double jd, const Config *cfg, char *buf, int cap) {
     snprintf(buf, cap, "%02d:%02d", h, mi);
 }
 
+// Translucent dark pad behind HUD text so it stays readable against a
+// bright twilight sky (14.C5). Cheap enough to draw at night too.
+static void hud_backdrop(int x, int y, int w, int h) {
+    DrawRectangle(x - 6, y - 4, w + 12, h + 8, (Color){ 6, 8, 12, 150 });
+}
+
 static void moon_glyph(int x, int y, int r, double frac, bool waxing) {
     DrawCircle(x, y, (float)r, (Color){ 50, 52, 60, 255 });
     unsigned char lum = (unsigned char)(90 + frac * 165);
@@ -463,9 +469,13 @@ static void activate_save(Config *cfg, const Catalog *cat, Save *sv, Journal *jr
 }
 
 // First Steps: a derived onboarding checklist — no save data needed, every
-// step is inferred from what the player has actually done.
+// step is inferred from what the player has actually done. Night one gets a
+// routed first wow (SPEC 14.B4): if the Moon or a bright planet is up during
+// dark hours, the checklist points straight at it; otherwise the plain flow.
+// *total is the step count shown (8 while the wow step is live, else 7).
 static int first_steps(const Catalog *cat, const Save *sv, const Journal *jr,
-                       const char **label) {
+                       long night, const Config *cfg, const char **label,
+                       int *total) {
     static const char *STEPS[7] = {
         "Click a ? on the chart and trace your first constellation",
         "Center something in your view and log it (dwell ring -> Log)",
@@ -475,18 +485,69 @@ static int first_steps(const Catalog *cat, const Save *sv, const Journal *jr,
         "Save up for your first telescope (600 RP)",
         "Split a double star (try Albireo or Mizar at high power)",
     };
+    // tonight's guaranteed spectacle, if any (cached per night)
+    static long sp_night = -1;
+    static char sp_label[80];
+    static bool sp_have = false;
+    if (night != sp_night) {
+        sp_night = night;
+        sp_have = false;
+        sp_label[0] = 0;
+        double noon = night + 0.17;
+        double dark0 = sun_cross(noon, noon + 0.6, -9.0, cfg); // deep twilight
+        double best_alt = 0;
+        for (int s = 0; s < 3 && !sp_have; s++) { // early-evening samples
+            double t = dark0 + s * 1.5 / 24.0;
+            const SolarBody *sb = solarsys_get(t);
+            double alt, az;
+            astro_altaz_from_j2000(t, cfg->longitude, cfg->latitude,
+                                   sb[0].ra, sb[0].dec, &alt, &az);
+            if (alt > 15 && sb[0].illum > 0.04) { // the Moon, with a terminator
+                sp_have = true;
+                snprintf(sp_label, sizeof sp_label,
+                         "Point at the Moon - find the terminator, "
+                         "where the shadows are longest");
+            }
+        }
+        if (!sp_have) { // Venus / Jupiter / Saturn above 20 deg: take the highest
+            static const int WOWP[3] = { 2, 4, 5 };
+            for (int s = 0; s < 3; s++) {
+                double t = dark0 + s * 1.5 / 24.0;
+                const SolarBody *sb = solarsys_get(t);
+                for (int k = 0; k < 3; k++) {
+                    double alt, az;
+                    astro_altaz_from_j2000(t, cfg->longitude, cfg->latitude,
+                                           sb[WOWP[k]].ra, sb[WOWP[k]].dec,
+                                           &alt, &az);
+                    if (alt > 20 && alt > best_alt) {
+                        best_alt = alt;
+                        sp_have = true;
+                        snprintf(sp_label, sizeof sp_label,
+                                 "Point at %s - it's up right now", sb[WOWP[k]].name);
+                    }
+                }
+            }
+        }
+    }
+    bool wow_step = sp_have && jr->nlogged == 0;
+    if (total) *total = wow_step ? 8 : 7;
+
     static int memo_step = -2;
     static int memo_nlogged = -1;
     static unsigned memo_scopes;
     static char memo_learned0 = -1;
+    static long memo_night = -1;
     if (jr->nlogged == memo_nlogged && sv->owned_scopes == memo_scopes &&
-        sv->learned[0] == memo_learned0 && memo_step != -2) {
+        sv->learned[0] == memo_learned0 && night == memo_night &&
+        memo_step != -2) {
+        if (wow_step) { *label = sp_label; return 0; }
         if (memo_step >= 0) *label = STEPS[memo_step];
         return memo_step;
     }
     memo_nlogged = jr->nlogged;
     memo_scopes = sv->owned_scopes;
     memo_learned0 = sv->learned[0];
+    memo_night = night;
 
     bool done[7];
     done[0] = sv->learned[0] != 0;
@@ -510,6 +571,7 @@ static int first_steps(const Catalog *cat, const Save *sv, const Journal *jr,
             memo_step = i;
             break;
         }
+    if (wow_step) { *label = sp_label; return 0; }
     if (memo_step >= 0) *label = STEPS[memo_step];
     return memo_step;
 }
@@ -601,6 +663,14 @@ int game_run(Config *cfg, Catalog *cat) {
     int sel = 0, shop_sel = 0, journal_sel = 0, shop_tab = 0, jtab = 0;
     bool skip_confirm = false;
     bool in_eyepiece = false;
+    bool paused = false;              // SPACE freezes session time (14.A5)
+    float endnight_arm = 0;           // end-night confirm countdown (14.C5)
+    // first-wow beat (14.B4): settle timer + the one understated line
+    float wow_t = 0;
+    char wow_line[64] = { 0 };
+    // FIRST LIGHT banner (14.B4): a scope's first-ever log
+    float flight_t = 0;
+    char flight_scope[64] = { 0 };
     double jd = 0, night_end = 0;
     Weather wx = { 0 };
     double chart_speed = cfg->time_scale_chart;
@@ -632,6 +702,12 @@ int game_run(Config *cfg, Catalog *cat) {
     long sum_rp = 0, sum_bonus = 0, sum_best_rp = 0;
     char sum_best[16] = { 0 };
     double sum_dark_used = 0, sum_dark_avail = 0;
+    // dawn-summary glow-up (14.C4): best-catch context + the tomorrow hook
+    char sum_best_desc[48] = { 0 };   // type / common name of the best catch
+    char sum_best_cond[96] = { 0 };   // conditions one-liner
+    int sum_notes = 0;                // logs with detail notes (quality > 1)
+    char tom_special[64] = { 0 }, tom_moon[64] = { 0 };
+    char tom_event[80] = { 0 }, tom_sugg[80] = { 0 };
     // constellation trace mini-game state
     int trace_con = -1;
     float tn_x[48], tn_y[48];          // node screen coords
@@ -680,6 +756,19 @@ int game_run(Config *cfg, Catalog *cat) {
         if (env_log && frame == 2) { // after the first (quiet) programs poll
             journal_award(&journal, now, env_log, 10, "test-hook");
             env_log = NULL;
+        }
+        // test hook: mid-session awards (comma list) so the dawn summary
+        // diff has rows to show in screenshot rigs
+        static const char *env_logn;
+        if (frame == 1) env_logn = getenv("STARGAZER_LOG_NIGHT");
+        if (env_logn && frame == 5 && screen == SCR_SESSION) {
+            char tmpl[128];
+            snprintf(tmpl, sizeof tmpl, "%s", env_logn);
+            long hrp = 150;
+            for (char *tk = strtok(tmpl, ","); tk; tk = strtok(NULL, ","))
+                journal_award(&journal, jd, tk, (hrp = hrp > 40 ? hrp - 35 : 25),
+                              "60mm f/12 achromat");
+            env_logn = NULL;
         }
         audio_update(screen == SCR_SESSION, screen == SCR_SESSION && mnt.slewing);
         long rp_avail = journal.rp - sv.rp_spent;
@@ -1290,10 +1379,12 @@ int game_run(Config *cfg, Catalog *cat) {
 
             {
                 const char *step;
-                int sn = first_steps(cat, &sv, &journal, &step);
+                int stot;
+                int sn = first_steps(cat, &sv, &journal, sv.today, cfg, &step,
+                                     &stot);
                 if (sn >= 0) {
-                    DrawText(TextFormat("FIRST STEPS %d/7", sn + 1), px + 12, 424, 10,
-                             (Color){ 235, 210, 140, 255 });
+                    DrawText(TextFormat("FIRST STEPS %d/%d", sn + 1, stot),
+                             px + 12, 424, 10, (Color){ 235, 210, 140, 255 });
                     DrawText(step, 24, GetScreenHeight() - 58, 12,
                              (Color){ 235, 210, 140, 255 });
                 }
@@ -1382,6 +1473,10 @@ int game_run(Config *cfg, Catalog *cat) {
                     in_eyepiece = false;
                     goto_open = false;
                     goto_synced = false;
+                    paused = false;
+                    endnight_arm = 0;
+                    wow_t = 0;
+                    flight_t = 0;
                     if (sv.mount_level >= 1) {
                         // sloppy starting alignment; the mini-game tightens it
                         unsigned hs = fl_hash2((unsigned)night, sv.world_seed);
@@ -1513,6 +1608,27 @@ int game_run(Config *cfg, Catalog *cat) {
                     sess_csv0 = ftell(cf);
                     fclose(cf);
                 }
+                // test hooks (screenshot rigs; same spirit as AUTOSESSION)
+                if (getenv("STARGAZER_EYEPIECE")) in_eyepiece = true;
+                if (getenv("STARGAZER_PAUSE")) paused = true;
+                if (getenv("STARGAZER_FLIGHT")) { // banner render check
+                    flight_t = 4.0f;
+                    snprintf(flight_scope, sizeof flight_scope, "%s",
+                             getenv("STARGAZER_FLIGHT"));
+                }
+                const char *aim = getenv("STARGAZER_AIM");
+                if (aim) { // aim the tube at a solar-system body by name
+                    const SolarBody *ab = solarsys_get(jd);
+                    for (int i = 0; i < SOLAR_NBODIES; i++)
+                        if (!strcmp(ab[i].name, aim)) {
+                            double aalt, aaz;
+                            astro_altaz_from_j2000(jd, cfg->longitude,
+                                                   cfg->latitude, ab[i].ra,
+                                                   ab[i].dec, &aalt, &aaz);
+                            mount_reddot_point(&mnt, aaz, aalt, 0, 1u);
+                            break;
+                        }
+                }
             }
 
             if (IsKeyPressed(KEY_TAB)) in_eyepiece = !in_eyepiece;
@@ -1534,9 +1650,10 @@ int game_run(Config *cfg, Catalog *cat) {
             }
             if (IsKeyPressed(KEY_M) && sv.mount_level > 0)
                 mount_set_mode(&mnt, next_mount_mode(mnt.mode, sv.mount_level));
+            // pause (14.A5): time stops, the telescope doesn't
+            if (IsKeyPressed(KEY_SPACE) && !goto_open) paused = !paused;
 
             double speed;
-            bool paused = false;
             if (in_eyepiece) {
                 speed = cfg->time_scale_eyepiece;
             } else {
@@ -1581,6 +1698,48 @@ int game_run(Config *cfg, Catalog *cat) {
                          "Good hour for planets and doubles.");
                 toast_t = 5;
             }
+            Optics optics = optics_derive(&gear, cfg->realistic_orientation);
+
+            // ---- guaranteed first wow (14.B4): the first time the Moon or a
+            // bright planet sits centered in the eyepiece, hold the moment —
+            // a ~2 s settle (the air steadies) and one understated line.
+            if (in_eyepiece && wow_t <= 0 && !scope_is_eye(gear.scope) &&
+                (!sv.wow_moon || !sv.wow_planet)) {
+                static const int WOWP[3] = { 2, 4, 5 }; // Venus, Jupiter, Saturn
+                double d2r = 3.14159265358979 / 180.0;
+                for (int wi = -1; wi < 3 && wow_t <= 0; wi++) {
+                    bool is_moon = wi < 0;
+                    if (is_moon ? sv.wow_moon != 0 : sv.wow_planet != 0)
+                        continue;
+                    const SolarBody *b = &sol0[is_moon ? 0 : WOWP[wi]];
+                    double balt, baz;
+                    astro_altaz_from_j2000(jd, cfg->longitude, cfg->latitude,
+                                           b->ra, b->dec, &balt, &baz);
+                    if (balt < (is_moon ? 2.0 : 20.0)) continue;
+                    double csep = sin(balt * d2r) * sin(mnt.aim_alt * d2r)
+                                + cos(balt * d2r) * cos(mnt.aim_alt * d2r)
+                                  * cos((baz - mnt.aim_az) * d2r);
+                    double sep = acos(csep > 1 ? 1 : csep) / d2r;
+                    if (sep > optics.tfov_deg * 0.22) continue; // well centered
+                    wow_t = 6.0f; // 2 s settle + ~4 s for the line
+                    snprintf(wow_line, sizeof wow_line, "%s",
+                             !is_moon && WOWP[wi] == 5
+                                 ? "the rings. everyone remembers this one."
+                                 : "there it is.");
+                    if (is_moon) sv.wow_moon = 1; else sv.wow_planet = 1;
+                    save_write(&sv, save_path);
+                    // AUDIO: first-wow moment — duck the ambience, one soft
+                    // low pad swell (~2 s), no percussion
+                }
+            }
+            if (wow_t > 0) {
+                wow_t -= GetFrameTime();
+                if (wow_t > 4.0f) { // settle phase: the air steadies for a breath
+                    float u = (6.0f - wow_t) / 2.0f;
+                    seeing_now *= 1.0f - 0.72f * sinf(3.14159265f * u);
+                }
+            }
+
             SkyState sky = {
                 .sun_alt_deg = sun_alt,
                 .bortle = session_bortle,
@@ -1590,7 +1749,6 @@ int game_run(Config *cfg, Catalog *cat) {
                 .moon_alt_deg = (float)moon_alt,
                 .moon_illum = sol0[0].illum,
             };
-            Optics optics = optics_derive(&gear, cfg->realistic_orientation);
 
             bool over = jd >= night_end;
             if (autoend && frame > 12) over = true;
@@ -1598,9 +1756,46 @@ int game_run(Config *cfg, Catalog *cat) {
             BeginDrawing();
             if (in_eyepiece) {
                 EyepieceActions act;
-                eyepiece_frame(&eps, cat, cfg, &sky, &mnt, &gear, &journal, jd,
-                               sim_dt, sv.owned_eps, sv.owned_filters,
-                               sv.rp_spent, sv.mount_level >= 3, sv.owned_acc, &act);
+                long ep_got =
+                    eyepiece_frame(&eps, cat, cfg, &sky, &mnt, &gear, &journal, jd,
+                                   sim_dt, sv.owned_eps, sv.owned_filters,
+                                   sv.rp_spent, sv.mount_level >= 3, sv.owned_acc, &act);
+                // FIRST LIGHT (14.B4): a log just landed — if this scope has
+                // never logged before, that row is its first. Derived from
+                // the ledger itself (programs.c owns the achievement; this is
+                // only the moment).
+                if (ep_got > 0 && !scope_is_eye(gear.scope)) {
+                    int nrows = 0;
+                    FILE *ff = fopen(obs_path, "r");
+                    if (ff) {
+                        char ln2[256];
+                        while (fgets(ln2, sizeof ln2, ff) && nrows < 2) {
+                            char sc2[64];
+                            if (sscanf(ln2, "%*[^,],%*[^,],%*[^,],%63[^,\n]",
+                                       sc2) == 1 &&
+                                !strcmp(sc2, gear.scope->name))
+                                nrows++;
+                        }
+                        fclose(ff);
+                    }
+                    if (nrows == 1) {
+                        flight_t = 4.0f;
+                        snprintf(flight_scope, sizeof flight_scope, "%s",
+                                 gear.scope->name);
+                        // AUDIO: first-light stinger — brighter and longer
+                        // than the log ding, a small ceremony
+                    }
+                }
+                // the first-wow line, under the view circle, understated
+                if (wow_t > 0 && wow_t < 4.5f && wow_line[0]) {
+                    float a = wow_t > 4.0f ? (4.5f - wow_t) * 2.0f
+                            : wow_t < 1.0f ? wow_t : 1.0f;
+                    int vw = GetScreenWidth() - 250; // view area sans rail
+                    int tw3 = MeasureText(wow_line, 16);
+                    DrawText(wow_line, (vw - tw3) / 2,
+                             GetScreenHeight() - 64, 16,
+                             (Color){ 205, 210, 220, (unsigned char)(a * 210) });
+                }
                 if (act.select_ep >= 0) {
                     ep_i = act.select_ep;
                     gear.ep = &OPTICS_EYEPIECES[ep_i];
@@ -1721,9 +1916,21 @@ int game_run(Config *cfg, Catalog *cat) {
                     bx += 70;
                 }
                 chart_draw_toggles(&chart, bx, by + 4);
+                // end-night confirmation (14.C5): first click arms, second
+                // ends; the arm quietly lapses — matches skip-ahead's pattern
+                if (endnight_arm > 0) endnight_arm -= GetFrameTime();
                 if (ui_button((Rectangle){ (float)GetScreenWidth() - 110, by, 100, 34 },
-                              "End night"))
-                    over = true;
+                              endnight_arm > 0 ? "Sure?" : "End night")) {
+                    if (endnight_arm > 0) over = true;
+                    else endnight_arm = 3.0f;
+                }
+                if (endnight_arm > 0) {
+                    const char *warn = "end the night? click again";
+                    int ww = MeasureText(warn, 12);
+                    hud_backdrop(GetScreenWidth() - 16 - ww, (int)by - 18, ww, 12);
+                    DrawText(warn, GetScreenWidth() - 16 - ww, (int)by - 18, 12,
+                             (Color){ 230, 150, 90, 255 });
+                }
 
                 // ---- tonight's plan: your picked targets, live ----
                 const Dso *spx = special_for_night(sv.today, sv.world_seed, cat, cfg);
@@ -1733,6 +1940,14 @@ int game_run(Config *cfg, Catalog *cat) {
                     char tmp2[256];
                     snprintf(tmp2, sizeof tmp2, "%s", sv.targets);
                     int prow = 0;
+                    { // backdrop sized by a quick token count (14.C5)
+                        int nrow = spx && !save_has_target(&sv, spx->id) ? 1 : 0;
+                        for (const char *c2 = sv.targets; *c2; c2++)
+                            if (*c2 == ',') nrow++;
+                        if (sv.targets[0]) nrow++;
+                        if (nrow > 10) nrow = 10;
+                        hud_backdrop(12, 44, 200, 14 + nrow * 18);
+                    }
                     DrawText("TONIGHT'S PLAN", 12, 44, 10, (Color){ 150, 158, 175, 255 });
                     for (char *tok = strtok(tmp2, ","); tok && prow < 10;
                          tok = strtok(NULL, ",")) {
@@ -1889,49 +2104,79 @@ int game_run(Config *cfg, Catalog *cat) {
                                      (Color){ 170, 220, 210, 230 });
                     }
                 }
-                DrawText("right-click chart: aim red-dot finder  |  drag/wheel: pan/zoom",
-                         12, (int)by - 16, 10, (Color){ 140, 148, 165, 200 });
+                {
+                    const char *help = "right-click chart: aim red-dot finder"
+                                       "  |  drag/wheel: pan/zoom";
+                    hud_backdrop(12, (int)by - 16, MeasureText(help, 10), 10);
+                    DrawText(help, 12, (int)by - 16, 10,
+                             (Color){ 140, 148, 165, 200 });
+                }
                 {
                     const char *step;
-                    int sn = first_steps(cat, &sv, &journal, &step);
-                    if (sn >= 0)
-                        DrawText(TextFormat("FIRST STEPS %d/7: %s", sn + 1, step),
-                                 12, (int)by - 34, 12, (Color){ 235, 210, 140, 255 });
+                    int stot;
+                    int sn = first_steps(cat, &sv, &journal, sv.today, cfg,
+                                         &step, &stot);
+                    if (sn >= 0) {
+                        const char *fs = TextFormat("FIRST STEPS %d/%d: %s",
+                                                    sn + 1, stot, step);
+                        hud_backdrop(12, (int)by - 34, MeasureText(fs, 12), 12);
+                        DrawText(fs, 12, (int)by - 34, 12,
+                                 (Color){ 235, 210, 140, 255 });
+                    }
                 }
-                DrawText(TextFormat("RP %ld   cloud %d%%   seeing %.1f\"",
-                                    rp_avail, (int)(cloud_now * 100), seeing_now),
-                         GetScreenWidth() - 260, 40, 14, (Color){ 235, 210, 140, 255 });
+                {
+                    const char *rps = TextFormat("RP %ld   cloud %d%%   seeing %.1f\"",
+                                                 rp_avail, (int)(cloud_now * 100),
+                                                 seeing_now);
+                    hud_backdrop(GetScreenWidth() - 260, 40,
+                                 MeasureText(rps, 14), 14);
+                    DrawText(rps, GetScreenWidth() - 260, 40, 14,
+                             (Color){ 235, 210, 140, 255 });
+                }
+                const char *venue = NULL;
                 if (session_scopes != sv.owned_scopes)
-                    DrawText("CLUB DOMES OPEN - big scopes in the switcher",
-                             GetScreenWidth() - 320, 60, 12, (Color){ 140, 200, 150, 255 });
+                    venue = "CLUB DOMES OPEN - big scopes in the switcher";
                 else if (session_bortle <= (float)cfg->darksite_bortle + 0.1f &&
                          session_bortle < (float)cfg->home_bortle)
-                    DrawText(TextFormat("DARK SITE - Bortle %.0f skies", session_bortle),
-                             GetScreenWidth() - 320, 60, 12, (Color){ 140, 200, 150, 255 });
+                    venue = TextFormat("DARK SITE - Bortle %.0f skies",
+                                       session_bortle);
+                if (venue) {
+                    hud_backdrop(GetScreenWidth() - 320, 60,
+                                 MeasureText(venue, 12), 12);
+                    DrawText(venue, GetScreenWidth() - 320, 60, 12,
+                             (Color){ 140, 200, 150, 255 });
+                }
                 // the night is a budget you can see draining (SPEC 13.3)
                 if (sess_dark1 > 0) {
                     char hm[12];
-                    int hy = 78;
+                    char dline[32] = { 0 }, mline[32] = { 0 };
                     if (sun_alt < -18.0 && jd < sess_dark1) {
                         fmt_dur(sess_dark1 - jd, hm, sizeof hm);
-                        DrawText(TextFormat("DARK REMAINING %s", hm),
-                                 GetScreenWidth() - 200, hy, 12,
-                                 (Color){ 170, 178, 195, 255 });
-                        hy += 16;
+                        snprintf(dline, sizeof dline, "DARK REMAINING %s", hm);
                     } else if (jd < sess_dark0) {
                         fmt_dur(sess_dark0 - jd, hm, sizeof hm);
-                        DrawText(TextFormat("DARK IN %s", hm),
-                                 GetScreenWidth() - 200, hy, 12,
-                                 (Color){ 170, 178, 195, 255 });
-                        hy += 16;
+                        snprintf(dline, sizeof dline, "DARK IN %s", hm);
                     }
                     if (moon_alt < 0 && sess_moonrise > jd &&
                         sess_moonrise < sess_dark1) {
                         fmt_dur(sess_moonrise - jd, hm, sizeof hm);
-                        DrawText(TextFormat("moon rises in %s", hm),
-                                 GetScreenWidth() - 200, hy, 12,
-                                 (Color){ 200, 190, 150, 255 });
+                        snprintf(mline, sizeof mline, "moon rises in %s", hm);
                     }
+                    int hy = 78;
+                    int bw = MeasureText(dline, 12);
+                    int mw = MeasureText(mline, 12);
+                    if (mw > bw) bw = mw;
+                    if (dline[0] || mline[0])
+                        hud_backdrop(GetScreenWidth() - 200, hy, bw,
+                                     (dline[0] && mline[0]) ? 28 : 12);
+                    if (dline[0]) {
+                        DrawText(dline, GetScreenWidth() - 200, hy, 12,
+                                 (Color){ 170, 178, 195, 255 });
+                        hy += 16;
+                    }
+                    if (mline[0])
+                        DrawText(mline, GetScreenWidth() - 200, hy, 12,
+                                 (Color){ 200, 190, 150, 255 });
                 }
             }
             if (goto_open && !in_eyepiece) {
@@ -1986,8 +2231,42 @@ int game_run(Config *cfg, Catalog *cat) {
             }
             if (toast_t > 0) {
                 toast_t -= GetFrameTime();
-                DrawText(toast, (GetScreenWidth() - MeasureText(toast, 16)) / 2, 70,
+                int tw2 = MeasureText(toast, 16);
+                hud_backdrop((GetScreenWidth() - tw2) / 2, 70, tw2, 16);
+                DrawText(toast, (GetScreenWidth() - tw2) / 2, 70,
                          16, (Color){ 235, 210, 140, 255 });
+            }
+            // FIRST LIGHT banner (14.B4): this scope's very first log
+            if (flight_t > 0) {
+                flight_t -= GetFrameTime();
+                float a = flight_t > 3.4f ? (4.0f - flight_t) / 0.6f
+                        : flight_t < 1.0f ? flight_t : 1.0f;
+                const char *fl1 = "FIRST LIGHT";
+                const char *fl2 = flight_scope;
+                int w1 = MeasureText(fl1, 30), w2 = MeasureText(fl2, 16);
+                int bw2 = (w1 > w2 ? w1 : w2) + 72;
+                int bx2 = (GetScreenWidth() - bw2) / 2, by2 = 104;
+                float glow = 0.6f + 0.4f * sinf((float)GetTime() * 2.2f);
+                for (int g = 3; g >= 1; g--) // subtle layered glow
+                    DrawRectangle(bx2 - g * 7, by2 - g * 5, bw2 + g * 14,
+                                  76 + g * 10,
+                                  (Color){ 235, 200, 110,
+                                           (unsigned char)(a * glow * 9 * g) });
+                DrawRectangle(bx2, by2, bw2, 76,
+                              (Color){ 16, 15, 10, (unsigned char)(a * 215) });
+                DrawRectangleLines(bx2, by2, bw2, 76,
+                                   (Color){ 235, 205, 125,
+                                            (unsigned char)(a * 230) });
+                DrawText(fl1, (GetScreenWidth() - w1) / 2, by2 + 12, 30,
+                         (Color){ 240, 215, 140, (unsigned char)(a * 255) });
+                DrawText(fl2, (GetScreenWidth() - w2) / 2, by2 + 50, 16,
+                         (Color){ 210, 200, 170, (unsigned char)(a * 240) });
+            }
+            // PAUSED indicator (14.A5), by the clock bar
+            if (paused) {
+                const char *pl = "PAUSED  -  SPACE to resume";
+                hud_backdrop(16, 44, MeasureText(pl, 14), 14);
+                DrawText(pl, 16, 44, 14, (Color){ 240, 205, 120, 255 });
             }
             if (cloud_now > 0.15f)
                 DrawRectangle(0, 0, GetScreenWidth(), GetScreenHeight(),
@@ -2002,23 +2281,38 @@ int game_run(Config *cfg, Catalog *cat) {
                 sum_best_rp = 0;
                 sum_best[0] = 0;
                 sum_rp = 0;
+                sum_notes = 0;
+                sum_best_desc[0] = sum_best_cond[0] = 0;
                 FILE *cf = fopen(obs_path, "r");
                 if (cf) {
                     fseek(cf, sess_csv0, SEEK_SET);
                     char ln[256];
                     while (fgets(ln, sizeof ln, cf)) {
-                        char oid[16];
+                        char oid[16], osc[64];
                         long orp;
-                        if (sscanf(ln, "%*[^,],%15[^,],%ld", oid, &orp) != 2)
-                            continue;
+                        float obor = 0, osee = 0, oq = 0;
+                        int nf = sscanf(ln,
+                                        "%*[^,],%15[^,],%ld,%63[^,],%*[^,],"
+                                        "%*[^,],%f,%f,%f",
+                                        oid, &orp, osc, &obor, &osee, &oq);
+                        if (nf < 2) continue;
                         sum_rp += orp;
                         bool is_con = false;
                         for (int ci = 0; ci < cat->ncons && !is_con; ci++)
                             if (!strcmp(cat->cons[ci].con, oid)) is_con = true;
                         if (is_con) continue; // traces get their own line
+                        if (nf >= 6 && oq > 1.001f) sum_notes++;
                         if (orp > sum_best_rp) {
                             sum_best_rp = orp;
                             snprintf(sum_best, sizeof sum_best, "%s", oid);
+                            if (nf >= 5 && obor > 0)
+                                snprintf(sum_best_cond, sizeof sum_best_cond,
+                                         "%s, Bortle %.0f, seeing %.1f\"%s",
+                                         osc, obor, osee,
+                                         nf >= 6 && oq > 1.001f
+                                             ? ", details noted" : "");
+                            else
+                                sum_best_cond[0] = 0;
                         }
                         if (sum_nrows < 24) {
                             snprintf(sum_rows[sum_nrows].id, 16, "%s", oid);
@@ -2029,6 +2323,102 @@ int game_run(Config *cfg, Catalog *cat) {
                         }
                     }
                     fclose(cf);
+                }
+                // what WAS the best catch? (type/common name, for the card)
+                if (sum_best[0]) {
+                    const Dso *bd = NULL;
+                    for (int i = 0; i < cat->ndsos && !bd; i++)
+                        if (!strcmp(cat->dsos[i].id, sum_best)) bd = &cat->dsos[i];
+                    for (int i = 0; i < cat->ndbls && !bd; i++)
+                        if (!strcmp(cat->dbl_dsos[i].id, sum_best))
+                            bd = &cat->dbl_dsos[i];
+                    const Dso *sold2 = solarsys_dsos(jd);
+                    for (int i = 0; i < SOLAR_NBODIES && !bd; i++)
+                        if (!strcmp(sold2[i].id, sum_best)) bd = &sold2[i];
+                    int nlun2;
+                    solarsys_features(&nlun2);
+                    const Dso *lund2 = solarsys_feature_dsos();
+                    for (int i = 0; i < nlun2 && !bd; i++)
+                        if (!strcmp(lund2[i].id, sum_best)) bd = &lund2[i];
+                    if (bd)
+                        snprintf(sum_best_desc, sizeof sum_best_desc, "%s",
+                                 bd->common[0] ? bd->common
+                                               : catalog_type_name(bd->type));
+                }
+                // ---- the TOMORROW hook (14.C4): sell the next night ----
+                {
+                    long tm = night + 1;
+                    tom_special[0] = tom_moon[0] = tom_event[0] = tom_sugg[0] = 0;
+                    const Dso *tsp = special_for_night(tm, sv.world_seed, cat, cfg);
+                    if (tsp)
+                        snprintf(tom_special, sizeof tom_special,
+                                 "tomorrow's special: %s  x%.1f RP",
+                                 tsp->id, cfg->special_mult);
+                    double tfr;
+                    bool twax;
+                    astro_moon_phase(tm + 0.35, &tfr, &twax);
+                    double tnoon = tm + 0.17;
+                    double tset = sun_cross(tnoon, tnoon + 0.5, -0.5, cfg);
+                    double tmrise = moon_rise_time(tset, tm + 1.2, cfg);
+                    if (tfr < 0.08)
+                        snprintf(tom_moon, sizeof tom_moon,
+                                 "moon %d%% - dark skies all night",
+                                 (int)(tfr * 100));
+                    else if (tmrise > 0) {
+                        char mt[8];
+                        fmt_time(tmrise, cfg, mt, sizeof mt);
+                        snprintf(tom_moon, sizeof tom_moon,
+                                 "moon %d%% %s, rises %s", (int)(tfr * 100),
+                                 twax ? "waxing" : "waning", mt);
+                    } else
+                        snprintf(tom_moon, sizeof tom_moon, "moon %d%% %s, up at dusk",
+                                 (int)(tfr * 100), twax ? "waxing" : "waning");
+                    // nearest event within 3 nights
+                    for (int k = 1; k <= 3 && !tom_event[0]; k++) {
+                        bool pk;
+                        const Shower *sh2 = events_shower_on_night(night + k, &pk);
+                        if (sh2 && pk)
+                            snprintf(tom_event, sizeof tom_event,
+                                     "%s peak in %d night%s (ZHR %.0f)",
+                                     sh2->name, k, k == 1 ? "" : "s", sh2->zhr);
+                        else if (events_marathon_night(night + k))
+                            snprintf(tom_event, sizeof tom_event,
+                                     "Messier Marathon window in %d night%s - "
+                                     "2x RP on Messiers", k, k == 1 ? "" : "s");
+                        else if (sv.club_booked_night == night + k)
+                            snprintf(tom_event, sizeof tom_event,
+                                     "club night booked - %d night%s away",
+                                     k, k == 1 ? "" : "s");
+                    }
+                    if (!tom_event[0]) {
+                        char cid2[16];
+                        float cmag2;
+                        if (events_comet_on_night(tm, cid2, sizeof cid2, &cmag2))
+                            snprintf(tom_event, sizeof tom_event,
+                                     "comet %s in the evening sky (mag %.1f)",
+                                     cid2, cmag2);
+                    }
+                    // one well-placed unlogged target for tomorrow evening
+                    double tdark = sun_cross(tnoon, tnoon + 0.6, -18.0, cfg);
+                    double te1 = tdark + 1.0 / 24.0, te2 = tdark + 3.0 / 24.0;
+                    const Dso *pick = NULL;
+                    for (int i = 0; i < cat->ndsos; i++) {
+                        const Dso *d2 = &cat->dsos[i];
+                        if (d2->mag > 9.0f) continue;
+                        if (journal_ever_logged(&journal, d2->id)) continue;
+                        double a1, z1, a2, z2;
+                        astro_altaz_from_j2000(te1, cfg->longitude, cfg->latitude,
+                                               d2->ra, d2->dec, &a1, &z1);
+                        if (a1 < 40) continue;
+                        astro_altaz_from_j2000(te2, cfg->longitude, cfg->latitude,
+                                               d2->ra, d2->dec, &a2, &z2);
+                        if (a2 < 40) continue;
+                        if (!pick || d2->mag < pick->mag) pick = d2;
+                    }
+                    if (pick)
+                        snprintf(tom_sugg, sizeof tom_sugg,
+                                 "%s well placed all evening - still unlogged",
+                                 pick->id);
                 }
                 sum_traced = -sess_learn0;
                 for (int ci = 0; ci < cat->ncons && ci < 128; ci++)
@@ -2055,67 +2445,142 @@ int game_run(Config *cfg, Catalog *cat) {
             }
 
         } else if (screen == SCR_SUMMARY) {
-            // dawn summary card (SPEC 13.7): tonight at a glance
+            // dawn summary (SPEC 13.7, glow-up 14.C4): the night's payoff
+            // card — best catch, the numbers, and the hook for tomorrow.
+            int W = GetScreenWidth(), H = GetScreenHeight();
             BeginDrawing();
             ui_frame_start();
-            ClearBackground((Color){ 14, 16, 22, 255 });
-            DrawText("DAWN", 24, 20, 20, RAYWHITE);
+            // a hint of dawn creeping up from the horizon
+            DrawRectangleGradientV(0, 0, W, H, (Color){ 11, 13, 20, 255 },
+                                   (Color){ 40, 27, 28, 255 });
+            DrawText("DAWN", 24, 20, 28, RAYWHITE);
             int yy, mm, dd, hh, mi, ss;
             astro_jd_to_civil(sv.today + 0.17, &yy, &mm, &dd, &hh, &mi, &ss);
             DrawText(TextFormat("the night of %04d-%02d-%02d is over", yy, mm, dd),
-                     24, 48, 12, (Color){ 150, 158, 175, 255 });
+                     24, 54, 12, (Color){ 150, 158, 175, 255 });
 
+            Color lab = { 150, 158, 175, 255 };
+            Color dim = { 120, 126, 140, 255 };
+            Color gold = { 235, 210, 140, 255 };
+
+            // ---- left: the catch ----
             int ly = 92;
-            DrawText(TextFormat("OBJECTS LOGGED: %d", sum_nrows), 24, ly, 12,
-                     (Color){ 150, 158, 175, 255 });
+            if (sum_best[0]) { // BEST CATCH card
+                Rectangle bc = { 24, (float)ly, 560, 92 };
+                DrawRectangleRec(bc, (Color){ 24, 24, 24, 160 });
+                DrawRectangleLinesEx(bc, 1, (Color){ 160, 140, 90, 255 });
+                DrawText("BEST CATCH", 40, ly + 10, 10, gold);
+                DrawText(sum_best, 40, ly + 26, 24, RAYWHITE);
+                int bw3 = MeasureText(sum_best, 24);
+                if (sum_best_desc[0])
+                    DrawText(sum_best_desc, 40 + bw3 + 14, ly + 34, 12, lab);
+                DrawText(TextFormat("+%ld RP", sum_best_rp),
+                         (int)(bc.x + bc.width) - 24 -
+                             MeasureText(TextFormat("+%ld RP", sum_best_rp), 20),
+                         ly + 26, 20, gold);
+                DrawText(sum_best_cond[0] ? sum_best_cond : "logged tonight",
+                         40, ly + 62, 11, (Color){ 170, 178, 195, 255 });
+                ly += 108;
+            }
+            DrawText(TextFormat("OBJECTS LOGGED: %d", sum_nrows), 24, ly, 12, lab);
             ly += 20;
-            if (sum_nrows == 0)
-                DrawText("nothing logged - some nights are like that", 24, ly, 12,
-                         (Color){ 120, 126, 140, 255 });
-            for (int i = 0; i < sum_nrows; i++) {
-                DrawText(sum_rows[i].id, 24, ly, 12, RAYWHITE);
-                DrawText(TextFormat("+%ld RP", sum_rows[i].rp), 130, ly, 12,
-                         (Color){ 170, 178, 195, 255 });
-                if (sum_rows[i].first)
-                    DrawText("FIRST", 220, ly, 12, (Color){ 235, 210, 140, 255 });
-                ly += 17;
+            if (sum_nrows == 0) {
+                DrawText("nothing logged - some nights are like that",
+                         24, ly, 14, dim);
+                DrawText("the sky isn't going anywhere.", 24, ly + 22, 12, dim);
+            }
+            { // two columns of up to 12 rows each
+                int col0 = ly;
+                for (int i = 0; i < sum_nrows; i++) {
+                    int cx2 = 24 + (i / 12) * 290;
+                    int cy2 = col0 + (i % 12) * 17;
+                    DrawText(sum_rows[i].id, cx2, cy2, 12,
+                             !strcmp(sum_rows[i].id, sum_best) ? gold : RAYWHITE);
+                    DrawText(TextFormat("+%ld RP", sum_rows[i].rp), cx2 + 106,
+                             cy2, 12, (Color){ 170, 178, 195, 255 });
+                    if (sum_rows[i].first)
+                        DrawText("FIRST", cx2 + 196, cy2, 12, gold);
+                }
+                ly = col0 + (sum_nrows > 12 ? 12 : sum_nrows) * 17 + 12;
+            }
+            if (sum_traced > 0) {
+                DrawText(TextFormat("constellations traced: %d", sum_traced),
+                         24, ly, 12, (Color){ 160, 210, 160, 255 });
+                ly += 18;
+            }
+            if (sum_notes > 0) {
+                DrawText(TextFormat("logs with detail notes: %d", sum_notes),
+                         24, ly, 12, lab);
+                ly += 18;
             }
 
-            int rx = 420, ry = 92;
-            DrawText(TextFormat("RP earned tonight: %ld", sum_rp + sum_bonus),
-                     rx, ry, 14, (Color){ 235, 210, 140, 255 });
-            ry += 24;
+            // ---- right: the numbers ----
+            int rx = 660, ry = 92;
+            DrawText("RP EARNED TONIGHT", rx, ry, 10, lab);
+            DrawText(TextFormat("%ld", sum_rp + sum_bonus), rx, ry + 14, 40, gold);
+            ry += 66;
             if (sum_bonus > 0) {
                 DrawText(TextFormat("includes streak bonus +%ld RP (%d nights)",
                                     sum_bonus, sv.streak), rx, ry, 12,
                          (Color){ 160, 210, 160, 255 });
-                ry += 20;
+                ry += 22;
             }
-            if (sum_best[0]) {
-                DrawText(TextFormat("best catch: %s (+%ld RP)", sum_best,
-                                    sum_best_rp), rx, ry, 12, RAYWHITE);
-                ry += 20;
-            }
-            {
+            { // dark hours as a bar: used vs available
                 char used[12], avail[12];
                 fmt_dur(sum_dark_used, used, sizeof used);
                 fmt_dur(sum_dark_avail, avail, sizeof avail);
-                DrawText(TextFormat("dark hours used: %s of %s", used, avail),
-                         rx, ry, 12, (Color){ 170, 178, 195, 255 });
-                ry += 20;
+                DrawText("DARK HOURS", rx, ry, 10, lab);
+                ry += 14;
+                int bw4 = 300, bh4 = 14;
+                DrawRectangle(rx, ry, bw4, bh4, (Color){ 30, 34, 44, 255 });
+                if (sum_dark_avail > 0) {
+                    float fu = (float)(sum_dark_used / sum_dark_avail);
+                    if (fu > 1) fu = 1;
+                    DrawRectangle(rx, ry, (int)(bw4 * fu), bh4,
+                                  (Color){ 96, 118, 168, 255 });
+                }
+                DrawRectangleLines(rx, ry, bw4, bh4, (Color){ 60, 66, 80, 255 });
+                DrawText(sum_dark_avail > 0
+                             ? TextFormat("%s of %s used", used, avail)
+                             : "no astronomical darkness tonight",
+                         rx + bw4 + 10, ry + 2, 11,
+                         (Color){ 170, 178, 195, 255 });
+                ry += 30;
             }
-            if (sum_traced > 0) {
-                DrawText(TextFormat("constellations traced: %d", sum_traced),
-                         rx, ry, 12, (Color){ 170, 178, 195, 255 });
-                ry += 20;
-            }
-            DrawText(sv.streak > 1
-                         ? TextFormat("streak: %d nights in a row", sv.streak)
-                         : "streak: night 1 - come back tomorrow",
-                     rx, ry, 12, (Color){ 160, 210, 160, 255 });
+            // MERGE: replace progs.nights with the economy agent's
+            // nights-under-stars accessor if one lands (same ledger source)
+            DrawText(TextFormat("nights under the stars: %d", progs.nights),
+                     rx, ry, 14, RAYWHITE);
+            ry += 26;
 
-            if (ui_button((Rectangle){ 24, (float)GetScreenHeight() - 64, 140, 38 },
-                          "Continue") || IsKeyPressed(KEY_ENTER)) {
+            // ---- bottom: TOMORROW, the reason to come back ----
+            {
+                int ty4 = H - 236;
+                Rectangle tp = { 24, (float)ty4, (float)(W - 48), 140 };
+                DrawRectangleRec(tp, (Color){ 18, 20, 28, 200 });
+                DrawRectangleLinesEx(tp, 1, (Color){ 60, 66, 80, 255 });
+                DrawText("TOMORROW", 40, ty4 + 12, 12, gold);
+                int tl = ty4 + 34;
+                if (tom_special[0]) {
+                    DrawText(tom_special, 40, tl, 13, gold);
+                    tl += 22;
+                }
+                if (tom_moon[0]) {
+                    DrawText(tom_moon, 40, tl, 13,
+                             (Color){ 170, 178, 195, 255 });
+                    tl += 22;
+                }
+                if (tom_event[0]) {
+                    DrawText(tom_event, 40, tl, 13,
+                             (Color){ 160, 210, 160, 255 });
+                    tl += 22;
+                }
+                if (tom_sugg[0])
+                    DrawText(tom_sugg, 40, tl, 13, RAYWHITE);
+            }
+
+            if (ui_button((Rectangle){ 24, (float)H - 64, 180, 38 },
+                          "On to tomorrow") || IsKeyPressed(KEY_ENTER)) {
                 sv.today += 1;
                 save_write(&sv, save_path);
                 screen = SCR_CALENDAR;
