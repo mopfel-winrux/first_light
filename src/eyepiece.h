@@ -28,6 +28,7 @@ typedef struct {
     float focus_sharp;  // where this eyepiece happens to be sharp (changes on swap)
     float wobble_t;     // seeing animation clock
     float stinger_t;    // "BEST VIEW YET" banner countdown
+    const char *stinger_msg; // which banner (best view / seasonal return)
     // detail spotting (the observing minigame, SPEC 14 A1)
     const Dso *det_dso; // primary tracked target the details belong to
     int det_n;

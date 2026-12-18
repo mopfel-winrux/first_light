@@ -82,9 +82,13 @@ Eyepiece: **WASD or arrows** nudge · **wheel** is the focuser knob (**[ ]** too
   club scope nights are reserved 2+ nights ahead, before the forecast firms up.
   Clouded out? You get a rain-check voucher.
 - **Work the programs.** The journal's Programs tab tracks observing programs
-  (Messier 25/50/110, lunar, doubles, and more) with RP awards and certificates.
-  Finish all 110 Messiers and something special happens — and the Caldwell and
-  Herschel lists open after it. The Stats tab sums up your whole logbook.
+  (Messier 25/50/110, lunar, doubles, Caldwell, the full Herschel 400, and
+  more) with RP awards and certificates — every list is open from night one.
+  Finish all 110 Messiers and something special happens. The Stats tab sums
+  up your whole logbook.
+- **Old friends come back around.** The first time you log an object in a new
+  season — about ninety days since your last look — it pays half its
+  first-light value, not re-log chaff. The sky is a calendar; work it.
 - **Finish the logbook.** The 60mm came from P. Steffes, and their half-done
   Messier list came with it. Their notes wait in the journal under the objects
   they logged. Someone should finish it.

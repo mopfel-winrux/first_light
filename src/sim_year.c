@@ -148,11 +148,12 @@ static long type_base_rp(const char *type) {
 
 // Exact replica of journal_log_i's arithmetic against live journal state.
 static long est_log_rp(const Dso *d, float vis, const Loadout *l,
-                       float bortle, float seeing, float rp_mult) {
+                       float bortle, float seeing, float rp_mult, double jd) {
     long rp = type_base_rp(d->type);
-    if (vis < 3.0f) rp += (long)((3.0f - vis) * rp * 0.6f);
     bool tiered = strcmp(d->type, "DBL") && strcmp(d->type, "LUN")
                && strcmp(d->type, "SOL");
+    float hvis = tiered && vis < jr.rp_seen_vis ? jr.rp_seen_vis : vis;
+    if (hvis < 3.0f) rp += (long)((3.0f - hvis) * rp * 0.6f);
     if (tiered) {
         if (vis < jr.rp_glimpse_vis) rp = (long)(rp * jr.rp_glimpse_frac);
         else if (vis < jr.rp_seen_vis) rp = (long)(rp * jr.rp_seen_frac);
@@ -165,8 +166,12 @@ static long est_log_rp(const Dso *d, float vis, const Loadout *l,
     if (!journal_ever_logged(&jr, d->id)) {
         rp *= 5;
     } else {
+        double last = journal_last_seen(&jr, d->id);
         const BestView *bv = journal_best_view(&jr, d->id);
-        if (!bv || score > bv->score)
+        if (last > 0 && jd - last >= JOURNAL_SEASON_DAYS
+            && strcmp(d->type, "LUN") && strcmp(d->type, "SOL"))
+            rp = (long)(rp * 5 * JOURNAL_SEASON_FRAC);
+        else if (!bv || score > bv->score)
             rp = (long)(rp * 5 * jr.best_view_frac);
         else { rp /= 6; if (rp < 1) rp = 1; }
     }
@@ -387,7 +392,7 @@ static NightResult simulate_night(long night, bool darksite, bool club_night,
         if (best_vis <= 0.25f) continue; // the eyepiece never tracks it
         Cand c = { d, 0, di < cat.ndsos ? K_DSO : K_COM, best_vis, best_l,
                    best_jd, bortle, seeing_s[best_s], 0, 0 };
-        c.est = est_log_rp(d, best_vis, &best_l, bortle, c.seeing, QUAL_DSO);
+        c.est = est_log_rp(d, best_vis, &best_l, bortle, c.seeing, QUAL_DSO, c.jd);
         c.minutes = MIN_DSO_FIND * find_factor();
         push_cand(c);
     }
@@ -430,7 +435,7 @@ static NightResult simulate_night(long night, bool darksite, bool club_night,
             Cand c = { &sd[i], i, K_SOL, SOLVIS[i], best_l, when,
                        bortle, seeing_s[s], 0, 0 };
             c.est = est_log_rp(&sd[i], c.vis, &best_l, bortle, c.seeing,
-                               QUAL_PTSRC);
+                               QUAL_PTSRC, c.jd);
             c.minutes = MIN_PTSRC * find_factor();
             push_cand(c);
         }
@@ -488,7 +493,7 @@ static NightResult simulate_night(long night, bool darksite, bool club_night,
             float vis = lf[k].type == LF_RILLE ? 1.2f : 2.0f;
             Cand c = { &fd[k], 0, K_LUN, vis, l, samp[s], bortle,
                        seeing_s[s], 0, 0 };
-            c.est = est_log_rp(&fd[k], vis, &l, bortle, c.seeing, QUAL_PTSRC);
+            c.est = est_log_rp(&fd[k], vis, &l, bortle, c.seeing, QUAL_PTSRC, c.jd);
             c.minutes = MIN_LUNAR;
             push_cand(c);
         }
@@ -537,7 +542,7 @@ static NightResult simulate_night(long night, bool darksite, bool club_night,
         Cand c = { &cat.dbl_dsos[i], 0, K_DBL, best_vis, best_l, best_jd,
                    bortle, best_see, 0, 0 };
         c.est = est_log_rp(&cat.dbl_dsos[i], best_vis, &best_l, bortle,
-                           best_see, QUAL_PTSRC);
+                           best_see, QUAL_PTSRC, best_jd);
         c.minutes = MIN_PTSRC * find_factor();
         push_cand(c);
     }
@@ -587,7 +592,7 @@ static NightResult simulate_night(long night, bool darksite, bool club_night,
         // re-estimate (journal state changed: first-time/PB flips)
         float qm = (c->kind == K_DSO || c->kind == K_COM) ? QUAL_DSO
                                                           : QUAL_PTSRC;
-        c->est = est_log_rp(c->d, c->vis, &c->l, c->bortle, c->seeing, qm);
+        c->est = est_log_rp(c->d, c->vis, &c->l, c->bortle, c->seeing, qm, c->jd);
         if (c->est < MIN_WORTH_RP) continue;
         long before = nr.rp;
         log_pick(c, &nr, &jupiter_logged, &jup_log_jd);
