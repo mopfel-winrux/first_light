@@ -36,6 +36,12 @@ Weather weather_for_night(long night, unsigned world_seed) {
     return w;
 }
 
+void weather_insure_first_night(Weather *w) {
+    // Below 0.12 weather_cloud_at treats the night as fixed: no fronts.
+    if (w->cloud > 0.10f) w->cloud = 0.10f;
+    if (w->transparency < 0.60f) w->transparency = 0.60f;
+}
+
 Weather weather_forecast(long night, long today, unsigned world_seed,
                          float *confidence) {
     Weather truth = weather_for_night(night, world_seed);

@@ -14,6 +14,12 @@ typedef struct {
 float weather_summer01(long night); // season term: +1 July, -1 January
 Weather weather_for_night(long night, unsigned world_seed);
 
+// First-session insurance (SPEC 14 B4 spirit): a brand-new save's first
+// observing night is never clouded out. Clamps the base below the
+// weather_cloud_at front threshold so no front can stack on top either.
+// Callers gate on "never finished a night" (Save.last_night == 0).
+void weather_insure_first_night(Weather *w);
+
 // Forecast as seen `today` for `night` (0-2 days ahead). Error grows with
 // lead time. confidence: 1 tonight .. ~0.4 at +2 days.
 Weather weather_forecast(long night, long today, unsigned world_seed,

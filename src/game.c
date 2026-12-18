@@ -713,7 +713,11 @@ static int first_steps(const Catalog *cat, const Save *sv, const Journal *jr,
         sp_have = false;
         sp_label[0] = 0;
         double noon = night + 0.17;
-        double dark0 = sun_cross(noon, noon + 0.6, -9.0, cfg); // deep twilight
+        // Sample from CIVIL twilight: the Moon and Venus are easy naked-eye
+        // targets while the sky is still bright, and an evening Venus is
+        // often gone by full dark (the demo week's Venus sits at 18 deg at
+        // civil dusk and was never routed when sampling started at -9).
+        double dark0 = sun_cross(noon, noon + 0.6, -6.0, cfg);
         double best_alt = 0;
         for (int s = 0; s < 3 && !sp_have; s++) { // early-evening samples
             double t = dark0 + s * 1.5 / 24.0;
@@ -738,7 +742,10 @@ static int first_steps(const Catalog *cat, const Save *sv, const Journal *jr,
                     astro_altaz_from_j2000(t, cfg->longitude, cfg->latitude,
                                            sb[WOWP[k]].ra, sb[WOWP[k]].dec,
                                            &alt, &az);
-                    if (alt > 20 && alt > best_alt) {
+                    // Venus (mag -4) is findable low in a bright sky; the
+                    // gas giants need more altitude and darkness to impress.
+                    double bar = k == 0 ? 10 : 20;
+                    if (alt > bar && alt > best_alt) {
                         best_alt = alt;
                         sp_have = true;
                         snprintf(sp_label, sizeof sp_label,
@@ -903,6 +910,9 @@ int game_run(Config *cfg, Catalog *cat) {
     // first-wow beat (14.B4): settle timer + the one understated line
     float wow_t = 0;
     char wow_line[64] = { 0 };
+    // spotting teach-beat (14 A1): Steffes explains averted vision once,
+    // the first time a detail is actually live in the eyepiece
+    float teach_t = 0;
     // FIRST LIGHT banner (14.B4): a scope's first-ever log
     float flight_t = 0;
     char flight_scope[64] = { 0 };
@@ -1699,6 +1709,9 @@ int game_run(Config *cfg, Catalog *cat) {
                 if (i <= 2) {
                     float conf;
                     Weather f = weather_forecast(day, sv.today, sv.world_seed, &conf);
+                    // the forecast must agree with the insured first night
+                    if (day == sv.today && sv.last_night == 0)
+                        weather_insure_first_night(&f);
                     DrawText(TextFormat("cloud %d%%%s", (int)(f.cloud * 100),
                                         i == 2 ? "?" : ""),
                              cx + 8, cy + 34, 10, (Color){ 160, 170, 150, 255 });
@@ -1795,6 +1808,8 @@ int game_run(Config *cfg, Catalog *cat) {
             if (sel <= 2) {
                 float conf;
                 Weather f = weather_forecast(day, sv.today, sv.world_seed, &conf);
+                if (day == sv.today && sv.last_night == 0)
+                    weather_insure_first_night(&f);
                 DrawText(TextFormat("forecast (conf %d%%):", (int)(conf * 100)),
                          px + 12, 158, 12, (Color){ 150, 160, 145, 255 });
                 DrawText(TextFormat("cloud %d%%  seeing %.1f\"", (int)(f.cloud * 100),
@@ -1979,6 +1994,7 @@ int game_run(Config *cfg, Catalog *cat) {
                     sc_nlearn = nlearn2;
                     Weather twx = weather_for_night(sv.today, sv.world_seed);
                     events_weather_insurance(sv.today, &twx);
+                    if (sv.last_night == 0) weather_insure_first_night(&twx);
                     sc_cloudy = twx.cloud >= 0.6f;
                     sc_cand = -1;
                     double eve = sv.today + 0.17 + 10.0 / 24.0; // ~22:00 local
@@ -2099,6 +2115,7 @@ int game_run(Config *cfg, Catalog *cat) {
                     long night = sv.today;
                     wx = weather_for_night(night, sv.world_seed);
                     events_weather_insurance(night, &wx);
+                    if (sv.last_night == 0) weather_insure_first_night(&wx);
                     const Dso *sp0 = special_for_night(night, sv.world_seed, cat, cfg);
                     journal.special_id[0] = 0;
                     if (sp0)
@@ -2499,7 +2516,10 @@ int game_run(Config *cfg, Catalog *cat) {
                     double balt, baz;
                     astro_altaz_from_j2000(jd, cfg->longitude, cfg->latitude,
                                            b->ra, b->dec, &balt, &baz);
-                    if (balt < (is_moon ? 2.0 : 20.0)) continue;
+                    // Venus gets the router's low-twilight bar (mag -4 is
+                    // unmistakable at 10 deg); the gas giants need darkness
+                    if (balt < (is_moon ? 2.0 : (wi == 0 ? 10.0 : 20.0)))
+                        continue;
                     double csep = sin(balt * d2r) * sin(mnt.aim_alt * d2r)
                                 + cos(balt * d2r) * cos(mnt.aim_alt * d2r)
                                   * cos((baz - mnt.aim_az) * d2r);
@@ -2570,6 +2590,17 @@ int game_run(Config *cfg, Catalog *cat) {
                     eyepiece_frame(&eps, cat, cfg, &sky, &mnt, &gear, &journal, jd,
                                    sim_dt, sv.owned_eps, sv.owned_filters,
                                    sv.rp_spent, sv.mount_level >= 3, sv.owned_acc, &act);
+                // Teach the spotting layer once (14 A1): the first time a
+                // detail of the tracked target is genuinely perceivable,
+                // Steffes says how noting works. One-shot, persisted.
+                if (!sv.taught_spotting && teach_t <= 0)
+                    for (int k = 0; k < eps.det_n; k++)
+                        if (eps.det[k].perceivable && !eps.det[k].noted) {
+                            sv.taught_spotting = 1;
+                            save_commit(&sv, save_path, mar.active);
+                            teach_t = 12.0f;
+                            break;
+                        }
                 // FIRST LIGHT (14.B4): a log just landed — if this scope has
                 // never logged before, that row is its first. Derived from
                 // the ledger itself (programs.c owns the achievement; this is
@@ -2660,6 +2691,24 @@ int game_run(Config *cfg, Catalog *cat) {
                     }
                 }
                 // the first-wow line, under the view circle, understated
+                if (teach_t > 0) { // the logbook's one lesson, in his hand
+                    teach_t -= GetFrameTime();
+                    float a = teach_t > 11.0f ? (12.0f - teach_t)
+                            : teach_t < 1.5f ? teach_t / 1.5f : 1.0f;
+                    static const char *TL[3] = {
+                        "there's more in there than you've seen.",
+                        "don't look straight at it - let your eye drift aside,",
+                        "hold still, and note what flickers.  - " MENTOR_NAME,
+                    };
+                    int vw = GetScreenWidth() - 250;
+                    int ly = GetScreenHeight() - 118;
+                    for (int li = 0; li < 3; li++) {
+                        int tw4 = MeasureText(TL[li], 14);
+                        DrawText(TL[li], (vw - tw4) / 2, ly + li * 18, 14,
+                                 (Color){ 196, 202, 184,
+                                          (unsigned char)(a * 200) });
+                    }
+                }
                 if (wow_t > 0 && wow_t < 4.5f && wow_line[0]) {
                     float a = wow_t > 4.0f ? (4.5f - wow_t) * 2.0f
                             : wow_t < 1.0f ? wow_t : 1.0f;
