@@ -13,15 +13,34 @@
 // persisted as ledger rows), so old logbooks upgrade cleanly on load and
 // nothing ever re-awards.
 
-#define PROGS_N 8
+#define PROGS_N 11
 #define PROGS_NACH 10
+#define PROGS_IDX_M110 2     // PROG_M110's slot in PROGS_DEFS
 
 typedef struct {
     const char *id;      // award id in the ledger (<= 15 chars)
     const char *name;
     long reward;
     int target;
+    bool post_messier;   // SPEC 14 C3: unlocks only after Messier 110
 } ProgramDef;
+
+// Caldwell cross-reference (SPEC 14 C3): catalog ids that are Caldwell
+// objects, with their real Caldwell numbers, ordered by number. Northern
+// subset only — Caldwell objects that never rise at 34.7N are left out.
+// C14 (the Double Cluster) has two member ids; a log of either counts.
+typedef struct {
+    int num;             // Caldwell number
+    const char *id;      // dso.csv id
+} CaldwellTag;
+#define PROGS_NCALDTAGS 36   // table rows (C14 appears twice)
+#define PROGS_NCALD 35       // distinct Caldwell numbers in the game
+extern const CaldwellTag PROGS_CALDWELL[PROGS_NCALDTAGS];
+
+// Herschel sampler (SPEC 14 C3): 40 of the Herschel 400, all of them
+// NGC objects already present in dso.csv. A progress bar, not a wall.
+#define PROGS_NHERSCHEL 40
+extern const char *const PROGS_HERSCHEL[PROGS_NHERSCHEL];
 
 typedef struct {
     const char *id;      // award id in the ledger (<= 15 chars)
