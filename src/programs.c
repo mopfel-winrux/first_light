@@ -8,19 +8,18 @@
 #include <string.h>
 
 const ProgramDef PROGS_DEFS[PROGS_N] = {
-    { "PROG_M25",     "Messier 25",           250,  25, false },
-    { "PROG_M50",     "Messier 50",           500,  50, false },
-    { "PROG_M110",    "Messier 110",         2000, 110, false },
-    { "PROG_LUNAR30", "Lunar 30 features",    750,  30, false },
-    { "PROG_DBL15",   "Double star 15",       500,  15, false },
-    { "PROG_SOLSYS",  "Solar system grand slam", 500, 8, false },
-    { "PROG_CON44",   "Constellation 44",     750,  44, false },
-    { "PROG_CON89",   "Constellation 89",    1500,  89, false },
-    // SPEC 14 C3: the collection chains after Messier. These award only
-    // once PROG_M110 is in the ledger, so nobody back-fills them early.
-    { "PROG_CALD20",   "Caldwell 20",          400,  20, true },
-    { "PROG_CALD35",   "Caldwell 35",         1200,  35, true },
-    { "PROG_HERSCH40", "Herschel sampler",    1000,  40, true },
+    { "PROG_M25",     "Messier 25",           250,  25 },
+    { "PROG_M50",     "Messier 50",           500,  50 },
+    { "PROG_M110",    "Messier 110",         2000, 110 },
+    { "PROG_LUNAR30", "Lunar 30 features",    750,  30 },
+    { "PROG_DBL15",   "Double star 15",       500,  15 },
+    { "PROG_SOLSYS",  "Solar system grand slam", 500, 8 },
+    { "PROG_CON44",   "Constellation 44",     750,  44 },
+    { "PROG_CON89",   "Constellation 89",    1500,  89 },
+    // SPEC 14 C3: the collection chains beyond Messier, open from night one.
+    { "PROG_CALD20",   "Caldwell 20",          400,  20 },
+    { "PROG_CALD35",   "Caldwell 35",         1200,  35 },
+    { "PROG_HERSCH40", "Herschel sampler",    1000,  40 },
 };
 
 // The Caldwell catalogue references NGC/IC objects; these are the members
@@ -311,9 +310,6 @@ int progs_poll(Programs *p, Journal *j, const Catalog *cat, const Save *sv,
     for (int i = 0; i < PROGS_N; i++) {
         p->done[i] = journal_ever_logged(j, PROGS_DEFS[i].id);
         if (p->done[i] || p->count[i] < PROGS_DEFS[i].target) continue;
-        // the post-Messier chains stay locked until the 110th is inked
-        // (PROGS_IDX_M110 precedes them, so done[] is already current)
-        if (PROGS_DEFS[i].post_messier && !p->done[PROGS_IDX_M110]) continue;
         journal_award(j, jd, PROGS_DEFS[i].id, PROGS_DEFS[i].reward,
                       "certificate");
         p->done[i] = true;

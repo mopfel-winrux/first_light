@@ -402,7 +402,8 @@ the CSV ledger wherever possible), accuracy contract is non-negotiable.
   final score card. Reuses the session engine wholesale.
 - **C2 Renewable moonlit + comet storylines.** Libration-ish feature rotation, GRS transits &
   Galilean events as calendar badges, named comets with multi-week apparition arcs.
-- **C3 Collection chains.** Caldwell and Herschel 400-lite walls + programs after Messier.
+- **C3 Collection chains.** Caldwell and Herschel 400-lite walls + programs, open from
+  night one alongside Messier (ruled 2026-12-18: no gating on finishing the Messier list).
 - **C4 Dawn summary glow-up.** Best catch, sketch thumbnail, plan %, lifetime nights, and a
   tomorrow hook ("Jupiter at opposition in 3 nights; M101 well-placed and unlogged").
 - **C5 QoL sweep.** Purchase + end-night confirmations, journal/settings reachable

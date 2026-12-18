@@ -22,7 +22,7 @@ typedef struct {
     const char *name;
     long reward;
     int target;
-    bool post_messier;   // SPEC 14 C3: unlocks only after Messier 110
+
 } ProgramDef;
 
 // Caldwell cross-reference (SPEC 14 C3): catalog ids that are Caldwell

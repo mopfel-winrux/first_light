@@ -545,25 +545,15 @@ static void draw_cert_plaque(Rectangle r, const char *prog, const char *site,
 }
 
 // Journal "Programs" tab: the observing programs (progress derived live
-// from the ledger), earned certificates, and the achievement list. The
-// post-Messier chains (SPEC 14 C3) sit greyed out until the 110th is inked.
+// from the ledger), earned certificates, and the achievement list. All
+// chains run from night one — collections don't wait for a finish line.
 static void journal_programs_tab(const Programs *pg, const Save *sv) {
     Color grey = { 150, 158, 175, 255 }, gold = { 235, 210, 140, 255 };
     Color green = { 110, 170, 110, 255 };
-    bool m110 = pg->done[PROGS_IDX_M110];
     int y = 100;
     for (int i = 0; i < PROGS_N; i++) {
         const ProgramDef *pd = &PROGS_DEFS[i];
         bool done = pg->done[i];
-        if (pd->post_messier && !m110) { // locked: the list after the list
-            Color dim = { 80, 86, 100, 255 };
-            DrawText(pd->name, 24, y, 14, dim);
-            DrawText("finish the Messier list first", 280, y + 2, 12,
-                     (Color){ 110, 100, 84, 255 });
-            DrawRectangle(24, y + 20, 330, 7, (Color){ 30, 33, 40, 255 });
-            y += 44;
-            continue;
-        }
         DrawText(pd->name, 24, y, 14, done ? gold : RAYWHITE);
         DrawText(TextFormat("%d / %d", pg->count[i], pd->target),
                  280, y + 2, 12, grey);
