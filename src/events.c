@@ -135,16 +135,27 @@ bool events_marathon_night(long night) {
 
 // ---- renewable moonlit content (SPEC 14 C2) ----
 
-// Jupiter System II central meridian, Meeus (1998) ch. 43 low-accuracy
-// model: CM2 = 283.90 + 870.270 * d, d = JD - 2451545.0 — the real
-// 9h55m41s System II rotation (870.270 deg/day). Light-time is ignored
-// (minutes of error; fine for an almanac line). The Great Red Spot's
-// adopted System II longitude: 28 deg at JD 2461041.5 (2026 Jan 1.0),
-// drifting +1.6 deg per 30.44 d — the observed mid-2020s drift rate.
+// Jupiter System II central meridian as seen from Earth, Project Pluto's
+// empirical fit (projectpluto.com/grs_form.htm): CM2 = 181.62 +
+// 870.1869147 * JD plus four periodic terms covering Earth-Jupiter
+// geometry, light time, and the eccentricity of Jupiter's orbit. (The
+// sun-referenced 870.1869 rate, not the sidereal 870.270 — a bare
+// sidereal-rate line drifts ~30 deg/yr against the geocentric CM.)
+// Cross-checked against an IAU System III sub-Earth computation anchored
+// to BAA/JUPOS: transits land within ~10 min across 2026-2028.
+// The Great Red Spot's adopted System II longitude: 80 deg at
+// JD 2461041.5 (2026 Jan 1.0) — JUPOS measured L2 = 79 on 2025 Dec 1 —
+// drifting +1.6 deg per 30.44 d, about the 2020-2025 mean (JUPOS; the
+// year-to-year rate has wandered between ~+0.8 and ~+2 deg/month).
 // Returns the wrapped CM-GRS offset in (-180, 180]; 0 = GRS on the meridian.
 static double jup_grs_delta(double jd) {
-    double cm2 = 283.90 + 870.270 * (jd - 2451545.0);
-    double grs = 28.0 + 1.6 * (jd - 2461041.5) / 30.44;
+    const double d2r = 0.017453292519943295;
+    double jm = (jd - 2455636.938) * 360.0 / 4332.89709; // Jupiter mean anom.
+    double eqn = 5.55 * sin(jm * d2r);                   // equation of center
+    double ang = (jd - 2451870.628) * 360.0 / 398.884 - eqn; // synodic phase
+    double cm2 = 181.62 + 870.1869147 * jd + 11.0 * sin(ang * d2r) +
+                 5.0 * cos(ang * d2r) - 1.25 * cos(jm * d2r) - eqn;
+    double grs = 80.0 + 1.6 * (jd - 2461041.5) / 30.44;
     double x = fmod(cm2 - grs, 360.0);
     if (x < 0) x += 360.0;
     if (x > 180.0) x -= 360.0;
@@ -276,9 +287,14 @@ bool events_comet_story(long night, char *line, int cap) {
     const char *nm = SURNAMES[hn % 12];
     int y, mo, d, hh, mi, s;
     astro_jd_to_civil(2460000.0 + cyc * 120.0 + 30.0, &y, &mo, &d, &hh, &mi, &s);
-    char desig[16]; // "2026 QK" style half-month letter pair
-    snprintf(desig, sizeof desig, "%d %c%c", y, 'A' + (char)(hn >> 8 & 0xF),
-             'A' + (char)(hn >> 12 & 0xF) + 1);
+    // IAU designation, "C/2026 Q2" style: C/ for a long-period comet, the
+    // half-month letter of the discovery date (A = Jan 1-15, B = Jan 16-31,
+    // ... I skipped, per the IAU scheme), then the count within that
+    // half-month.
+    static const char HM[] = "ABCDEFGHJKLMNOPQRSTUVWXY";
+    char desig[16];
+    snprintf(desig, sizeof desig, "C/%d %c%d", y,
+             HM[(mo - 1) * 2 + (d > 15 ? 1 : 0)], 1 + (int)(hn >> 12 & 7));
 
     double prog = (day - 30.0) / 32.0; // 0..1; mag peaks at 0.5
     float mag = 8.2f - 3.4f * sinf((float)prog * 3.14159f);

@@ -26,9 +26,10 @@ const ProgramDef PROGS_DEFS[PROGS_N] = {
 
 // The Caldwell catalogue references NGC/IC objects; these are the members
 // present in dso.csv, with their real Caldwell numbers (northern-visible
-// subset — everything south of dec ~-35 never clears the horizon at 34.7N
-// and is excluded; C69 at -37 scrapes 18 deg and is kept because the object
-// was already in the catalog). Ordered by Caldwell number.
+// subset — everything south of dec ~-35 culminates below ~20 deg at 34.7N
+// (only dec < -55 truly never rises) and is excluded as unusable; C69 at
+// -37 scrapes 18 deg and is kept because the object was already in the
+// catalog). Ordered by Caldwell number.
 const CaldwellTag PROGS_CALDWELL[PROGS_NCALDTAGS] = {
     {  4, "NGC7023" },  // Iris Nebula
     {  6, "NGC6543" },  // Cat's Eye
