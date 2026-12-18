@@ -45,4 +45,26 @@ bool events_iss_on_night(long night);
 // March new-moon window: 2x RP on Messier logs, badged on the calendar (13.8).
 bool events_marathon_night(long night);
 
+// ---- renewable moonlit content (SPEC 14 C2) ----
+
+// Jupiter event tonight: a Great Red Spot transit or a Galilean moon at the
+// disk, during dark hours with Jupiter well up. Fills a short description
+// ("GRS transits" / "Io at Jupiter's limb"), the display moment *t_mid, and
+// the bonus window [*t0, *t1] for the in-session +50% on Jupiter logs. Any
+// output pointer may be NULL (calendar badges only need the bool).
+bool events_jupiter_on_night(long night, double lon_deg, double lat_deg,
+                             char *what, int cap, double *t_mid,
+                             double *t0, double *t1);
+
+// Pseudo-libration rotation: each ~27.2d cycle hashes 2-3 limb/near-limb
+// lunar features "well presented" during a favorable window of nights.
+// Fills up to max feature ids (same 16-char truncation as the lunar Dso
+// ids); returns the count — 0 outside the favorable window.
+int events_libration_features(long night, char ids[][16], int max);
+
+// Comet storyline: the procedural comet's named apparition arc. Fills the
+// almanac phase line ("Comet Tanaka brightening - best week 1/4"); false
+// when no comet is in apparition. Display only: ledger ids stay "Comet NNx".
+bool events_comet_story(long night, char *line, int cap);
+
 #endif

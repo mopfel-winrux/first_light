@@ -44,6 +44,7 @@ pub fn build(b: *std.Build) void {
         "src/solarsys.c",
         "src/special.c",
         "src/events.c",
+        "src/incidents.c",
         "src/audio.c",
         "src/programs.c",
         "src/sketch.c",

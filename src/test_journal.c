@@ -119,6 +119,23 @@ int main(int argc, char **argv) {
     j.marathon = false;
     j.special_id[0] = 0;
 
+    // ---- libration rotation (SPEC 14 C2): well-presented limb x2 ----
+    Dso cris;
+    memset(&cris, 0, sizeof cris);
+    snprintf(cris.id, sizeof cris.id, "Mare Crisium");
+    snprintf(cris.type, sizeof cris.type, "LUN");
+    snprintf(j.libration_ids[0], sizeof j.libration_ids[0], "Mare Crisium");
+    j.nlibration = 1;
+    dwell(&j, &cris); // base 10 (LUN, untiered) -> x5 -> libration x2
+    check_l("well-presented limb feature pays x2",
+            journal_log_i(&j, 0, jd + 5, &l, 6.0f, 3.0f, 1.0f), 100);
+    snprintf(j.special_id, sizeof j.special_id, "Mare Crisium");
+    dwell(&j, &cris); // re-log base/6=1 -> special 2.5 beats libration 2
+    check_l("special+libration take the larger, not both",
+            journal_log_i(&j, 0, jd + 6, &l, 6.0f, 3.0f, 1.0f), 2);
+    j.special_id[0] = 0;
+    j.nlibration = 0;
+
     // ---- view-quality tiers (SPEC 14 A3): a glimpse is not a log ----
     Dso gal;
     memset(&gal, 0, sizeof gal);
@@ -189,6 +206,9 @@ int main(int argc, char **argv) {
     check_l("bonus ids still pay on a full ledger",
             journal_award(&jf, jd, "streak-N9", 7, "streak bonus"), 7);
     check_b("bonus ids take no slot", jf.nlogged, JOURNAL_MAX_IDS);
+    check_l("jupiter-event bonus id pays (14 C2)",
+            journal_award(&jf, jd, "jev-2461000", 9, "jupiter event"), 9);
+    check_b("jupiter-event id takes no slot", jf.nlogged, JOURNAL_MAX_IDS);
     static Journal jf2; // replay must agree with the live total
     journal_init(&jf2, ov);
     check_l("overflowed ledger replays to same RP", jf2.rp, jf.rp);

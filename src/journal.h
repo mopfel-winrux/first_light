@@ -44,6 +44,11 @@ typedef struct {
     float special_mult;       // tonight's-special RP multiplier
     char special_id[16];      // tonight's featured target ("" = none)
     bool marathon;            // March new-moon night: 2x Messier logs (13.8)
+    // Well-presented limb features tonight (SPEC 14 C2 pseudo-libration):
+    // lunar logs of these ids pay first-time-style x2, non-stacking with
+    // the special/marathon multipliers (max wins, same evmult pattern).
+    char libration_ids[3][16];
+    int nlibration;
     bool last_best_view;      // set on a PB re-log; caller shows the stinger
     // View-quality RP tiers (SPEC 14 A3): a glimpse is not an observation.
     // Thresholds compare against the track's potential visibility.
