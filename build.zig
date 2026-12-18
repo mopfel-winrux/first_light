@@ -138,6 +138,32 @@ pub fn build(b: *std.Build) void {
     probe_run.setCwd(b.path("."));
     const probe_step = b.step("probe-vis", "Print loggable-object counts per gear tier");
     probe_step.dependOn(&probe_run.step);
+
+    // Headless year-long economy simulation (no raylib). ReleaseFast: it
+    // evaluates the visibility model a few hundred million times. For
+    // arguments (night count, -v, -s seed, -c cfg) run the installed
+    // binary from the repo root: zig-out/bin/sim_year.
+    const sim_mod = b.createModule(.{
+        .target = target,
+        .optimize = .ReleaseFast,
+        .link_libc = true,
+    });
+    sim_mod.addCSourceFiles(.{
+        .files = &.{
+            "src/sim_year.c", "src/journal.c",  "src/astro.c",
+            "src/optics.c",   "src/skymodel.c", "src/weather.c",
+            "src/special.c",  "src/events.c",   "src/programs.c",
+            "src/catalog.c",  "src/solarsys.c", "src/save.c",
+            "src/config.c",   "src/incidents.c",
+        },
+        .flags = &.{ "-std=gnu11", "-fno-sanitize=undefined" },
+    });
+    const sim_exe = b.addExecutable(.{ .name = "sim_year", .root_module = sim_mod });
+    b.installArtifact(sim_exe);
+    const sim_run = b.addRunArtifact(sim_exe);
+    sim_run.setCwd(b.path("."));
+    const sim_step = b.step("sim-year", "Run the year-long economy simulation");
+    sim_step.dependOn(&sim_run.step);
 }
 
 fn addApp(
