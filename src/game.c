@@ -891,6 +891,7 @@ int game_run(Config *cfg, Catalog *cat) {
     bool skip_confirm = false;
     bool in_eyepiece = false;
     bool paused = false;              // SPACE freezes session time (14.A5)
+    bool help_open = getenv("STARGAZER_HELP") != NULL; // H: the controls card
     float endnight_arm = 0;           // end-night confirm countdown (14.C5)
     // first-wow beat (14.B4): settle timer + the one understated line
     float wow_t = 0;
@@ -2344,21 +2345,41 @@ int game_run(Config *cfg, Catalog *cat) {
                 mar_confirm = !mar_confirm; // marathon: Esc = abandon dialog
             if (IsKeyPressed(KEY_TAB)) in_eyepiece = !in_eyepiece;
             if (IsKeyPressed(KEY_ESCAPE) && in_eyepiece) in_eyepiece = false;
-            if (IsKeyPressed(KEY_E)) {
-                ep_i = next_owned(sv.owned_eps, ep_i, OPTICS_NEYEPIECES,
-                                  IsKeyDown(KEY_LEFT_SHIFT) ? -1 : 1);
+            // every gear/speed hotkey is gated on the GoTo dialog, so
+            // typing a target name ("mars") never switches equipment
+            int gdir = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT)
+                           ? -1 : 1;
+            // mouse wheel at the eyepiece = change power (shift: focus)
+            float ewheel = in_eyepiece && !goto_open && !eps.sketch_open
+                               ? GetMouseWheelMove() : 0;
+            if (!goto_open && IsKeyPressed(KEY_H)) help_open = !help_open;
+            bool swap_ep = !goto_open && IsKeyPressed(KEY_E);
+            if (ewheel != 0 && gdir > 0) swap_ep = true;
+            if (swap_ep) {
+                int d = ewheel != 0 ? (ewheel > 0 ? 1 : -1) : gdir;
+                ep_i = next_owned(sv.owned_eps, ep_i, OPTICS_NEYEPIECES, d);
                 gear.ep = &OPTICS_EYEPIECES[ep_i];
                 eyepiece_on_swap(&eps, (unsigned)(ep_i * 7919 + scope_i));
             }
-            if (IsKeyPressed(KEY_T)) {
-                scope_i = next_owned(session_scopes, scope_i, OPTICS_NSCOPES, 1);
+            if (ewheel != 0 && gdir < 0) { // shift+wheel: rack the focuser
+                eps.focus_pos += ewheel > 0 ? 0.03f : -0.03f;
+                if (eps.focus_pos < 0) eps.focus_pos = 0;
+                if (eps.focus_pos > 1) eps.focus_pos = 1;
+                audio_focus_tick();
+            }
+            if (!goto_open && IsKeyPressed(KEY_T)) {
+                scope_i = next_owned(session_scopes, scope_i, OPTICS_NSCOPES,
+                                     gdir);
                 gear.scope = &OPTICS_SCOPES[scope_i];
                 eyepiece_on_swap(&eps, (unsigned)(ep_i * 7919 + scope_i));
             }
-            if (IsKeyPressed(KEY_F)) {
+            if (!goto_open && IsKeyPressed(KEY_F)) {
                 gear.filter = (FilterId)next_owned(sv.owned_filters, gear.filter,
-                                                   FILT_COUNT, 1);
+                                                   FILT_COUNT, gdir);
             }
+            if (!goto_open && IsKeyPressed(KEY_G) && sv.mount_level >= 3 &&
+                !in_eyepiece)
+                goto_open = true;
             { // club scopes come with a person (14.B2): once per scope a
               // night, whoever checked you out on it gets a name.
                 static long club_ck_night = -1;
@@ -2380,7 +2401,7 @@ int game_run(Config *cfg, Catalog *cat) {
                     toast_t = 5;
                 }
             }
-            if (IsKeyPressed(KEY_M) && sv.mount_level > 0)
+            if (!goto_open && IsKeyPressed(KEY_M) && sv.mount_level > 0)
                 mount_set_mode(&mnt, next_mount_mode(mnt.mode, sv.mount_level));
             // pause (14.A5): time stops, the telescope doesn't
             if (IsKeyPressed(KEY_SPACE) && !goto_open) paused = !paused;
@@ -2390,9 +2411,11 @@ int game_run(Config *cfg, Catalog *cat) {
                 speed = cfg->time_scale_eyepiece;
             } else {
                 // chart time never runs slower than the floor (SPEC 13.3)
-                if (IsKeyPressed(KEY_ONE)) chart_speed = cfg->time_scale_chart_min;
-                if (IsKeyPressed(KEY_TWO)) chart_speed = cfg->time_scale_chart;
-                if (IsKeyPressed(KEY_THREE)) chart_speed = 600.0;
+                if (!goto_open && IsKeyPressed(KEY_ONE))
+                    chart_speed = cfg->time_scale_chart_min;
+                if (!goto_open && IsKeyPressed(KEY_TWO))
+                    chart_speed = cfg->time_scale_chart;
+                if (!goto_open && IsKeyPressed(KEY_THREE)) chart_speed = 600.0;
                 if (chart_speed < cfg->time_scale_chart_min)
                     chart_speed = cfg->time_scale_chart_min;
                 speed = chart_speed;
@@ -2957,7 +2980,7 @@ int game_run(Config *cfg, Catalog *cat) {
                 }
                 {
                     const char *help = "right-click chart: aim red-dot finder"
-                                       "  |  drag/wheel: pan/zoom";
+                                       "  |  drag/wheel: pan/zoom  |  H: controls";
                     hud_backdrop(12, (int)by - 16, MeasureText(help, 10), 10);
                     DrawText(help, 12, (int)by - 16, 10,
                              (Color){ 140, 148, 165, 200 });
@@ -3131,6 +3154,48 @@ int game_run(Config *cfg, Catalog *cat) {
                 const char *pl = "PAUSED  -  SPACE to resume";
                 hud_backdrop(16, 44, MeasureText(pl, 14), 14);
                 DrawText(pl, 16, 44, 14, (Color){ 240, 205, 120, 255 });
+            }
+            if (help_open) { // the controls card (H) — context-aware
+                static const char *CH[] = {
+                    "TAB        eyepiece / chart",
+                    "right-click  aim the finder",
+                    "drag / wheel pan / zoom chart",
+                    "W A S D    nudge the scope",
+                    "arrows     pan the view",
+                    "1 2 3      time  8x / 30x / 600x",
+                    "SPACE      pause",
+                    "E T F M    eyepiece/scope/filter/mount",
+                    "shift+key  cycles backwards",
+                    "G          GoTo (with the right mount)",
+                    "F11        fullscreen",
+                };
+                static const char *EH[] = {
+                    "TAB / ESC  back to the chart",
+                    "W A S D    or arrows: nudge",
+                    "wheel      change eyepiece (power)",
+                    "shift+wheel focus   ([ ] too)",
+                    "mouse      your gaze - look beside",
+                    "           faint things (averted vision)",
+                    "click      note a detail you can see",
+                    "L          log the centered target",
+                    "E T F M    eyepiece/scope/filter/mount",
+                    "SPACE      pause",
+                };
+                const char **hl = in_eyepiece ? EH : CH;
+                int hn = in_eyepiece ? (int)(sizeof EH / sizeof *EH)
+                                     : (int)(sizeof CH / sizeof *CH);
+                int hw = 330, hh = hn * 18 + 52;
+                int hx0 = GetScreenWidth() / 2 - hw / 2;
+                int hy0 = GetScreenHeight() / 2 - hh / 2;
+                DrawRectangle(hx0, hy0, hw, hh, (Color){ 14, 17, 24, 242 });
+                DrawRectangleLines(hx0, hy0, hw, hh, (Color){ 90, 98, 118, 255 });
+                DrawText(in_eyepiece ? "AT THE EYEPIECE" : "UNDER THE SKY",
+                         hx0 + 16, hy0 + 12, 14, (Color){ 235, 210, 140, 255 });
+                for (int hi = 0; hi < hn; hi++)
+                    DrawText(hl[hi], hx0 + 16, hy0 + 38 + hi * 18, 10,
+                             (Color){ 185, 192, 205, 255 });
+                DrawText("H closes this", hx0 + 16, hy0 + hh - 18, 10,
+                         (Color){ 130, 140, 160, 255 });
             }
             if (cloud_now > 0.15f)
                 DrawRectangle(0, 0, GetScreenWidth(), GetScreenHeight(),

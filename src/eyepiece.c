@@ -652,10 +652,10 @@ long eyepiece_frame(EyepieceState *e, const Catalog *cat, const Config *cfg,
 
     // ---- input (keyboard; the rail buttons below mirror all of it) ----
     double nudge = o.tfov_deg * 0.25 * GetFrameTime(); // quarter-field per second
-    if (IsKeyDown(KEY_A)) mount_nudge(mnt, -nudge, 0);
-    if (IsKeyDown(KEY_D)) mount_nudge(mnt, nudge, 0);
-    if (IsKeyDown(KEY_W)) mount_nudge(mnt, 0, nudge);
-    if (IsKeyDown(KEY_S)) mount_nudge(mnt, 0, -nudge);
+    if (IsKeyDown(KEY_A) || IsKeyDown(KEY_LEFT)) mount_nudge(mnt, -nudge, 0);
+    if (IsKeyDown(KEY_D) || IsKeyDown(KEY_RIGHT)) mount_nudge(mnt, nudge, 0);
+    if (IsKeyDown(KEY_W) || IsKeyDown(KEY_UP)) mount_nudge(mnt, 0, nudge);
+    if (IsKeyDown(KEY_S) || IsKeyDown(KEY_DOWN)) mount_nudge(mnt, 0, -nudge);
     if (IsKeyDown(KEY_LEFT_BRACKET)) {
         e->focus_pos -= 0.35f * GetFrameTime();
         audio_focus_tick();
@@ -1688,7 +1688,8 @@ long eyepiece_frame(EyepieceState *e, const Catalog *cat, const Config *cfg,
             DrawText("drift", (int)a1.x - 12, (int)a1.y + 6, 10, (Color){ 120, 80, 80, 140 });
         }
     }
-    DrawText(TextFormat("aim alt %.0f az %.0f   1x real time", mnt->aim_alt, mnt->aim_az),
+    DrawText(TextFormat("aim alt %.0f az %.0f   1x real time   |   H: controls",
+                        mnt->aim_alt, mnt->aim_az),
              14, H - 22, 10, (Color){ 150, 150, 165, 200 });
     if (earned > 0) {
         audio_log_scratch();

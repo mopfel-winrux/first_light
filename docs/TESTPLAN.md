@@ -271,3 +271,12 @@ first-light-sandbox-demo; the normal build is byte-for-byte unaffected).
   the DSO morphology pass are still coming.
 - Clouds are constant per night (no rolling banks).
 - Faint stars below mag 10 are procedural texture, not catalog stars.
+
+## 17. Controls streamline (new)
+- [ ] H toggles a context-aware controls card (chart vs eyepiece); the help
+      lines in both views mention it. STARGAZER_HELP=1 opens it for shots.
+- [ ] Eyepiece: mouse wheel cycles eyepieces, shift+wheel racks focus,
+      arrow keys nudge like WASD.
+- [ ] Shift reverses all gear cycles (E/T/F), G opens GoTo (mount 3, chart).
+- [ ] With the GoTo dialog open, typing target names never fires gear or
+      speed hotkeys (e.g. "mars" must not switch the mount).

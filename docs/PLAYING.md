@@ -23,6 +23,17 @@ will match it). You begin with your eyes and a planisphere:
 Follow the **FIRST STEPS** hints at the bottom of the screen until you're on
 your own.
 
+## Controls (press H in a session for this card in-game)
+
+Chart: **TAB** eyepiece · **right-click** aim the finder · **drag/wheel** pan/zoom ·
+**WASD** nudge the scope · **arrows** pan the view · **1/2/3** time 8x/30x/600x ·
+**SPACE** pause · **E/T/F/M** cycle eyepiece/scope/filter/mount (shift = backwards) ·
+**G** GoTo · **F11** fullscreen.
+
+Eyepiece: **WASD or arrows** nudge · **wheel** change eyepiece (power) ·
+**shift+wheel** or **[ ]** focus · **mouse** is your gaze (averted vision is real) ·
+**click** a detail you can actually see to note it · **L** log.
+
 ## Things worth knowing
 
 - **Time**: forward only. Skipped nights never come back; new-moon weeks are
