@@ -77,17 +77,19 @@ static float best_vis(const SkyState *s, int scope_idx, const Dso *d,
     return best;
 }
 
-static void run_table(const Catalog *cat, float bortle, bool filters) {
+static void run_table_moon(const Catalog *cat, float bortle, bool filters,
+                           float moon_alt, float moon_illum) {
     SkyState s = {
         .sun_alt_deg = -30.0,
         .bortle = bortle,
         .seeing_arcsec = 2.5f,
         .transparency = 0.9f,
         .dso_vis_offset = DSO_VIS_OFFSET,
-        .moon_alt_deg = -10.0f,
-        .moon_illum = 0.0f,
+        .moon_alt_deg = moon_alt,
+        .moon_illum = moon_illum,
     };
-    printf("\nBortle %.0f, transparency 0.9, no moon%s\n", bortle,
+    printf("\nBortle %.0f, transparency 0.9, %s%s\n", bortle,
+           moon_illum > 0 ? "gibbous moon up (85% @ 45 deg)" : "no moon",
            filters ? ", UHC/OIII in the kit" : "");
     printf("%-12s %9s %9s %9s %9s   %s\n", "gear", "full", "seen",
            "glimpse", "unseen", "full-value first-time RP (x5)");
@@ -109,6 +111,10 @@ static void run_table(const Catalog *cat, float bortle, bool filters) {
         printf("%-12s %6d/%d %9d %9d %9d   %ld\n", TIERS[t].label,
                held, cat->ndsos, seen, glimpse, unseen, rp_full);
     }
+}
+
+static void run_table(const Catalog *cat, float bortle, bool filters) {
+    run_table_moon(cat, bortle, filters, -10.0f, 0.0f);
 }
 
 // PROBE_DUMP=<tier index>: per-object vis listing for one tier at B4.
@@ -142,6 +148,7 @@ int main(int argc, char **argv) {
     run_table(&cat, 4.0f, false);
     run_table(&cat, 4.0f, true);
     run_table(&cat, 2.0f, false);
+    run_table_moon(&cat, 4.0f, false, 45.0f, 0.85f); // the moonlit half of the month
     catalog_free(&cat);
     return 0;
 }

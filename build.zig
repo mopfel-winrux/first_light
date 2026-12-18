@@ -96,7 +96,7 @@ pub fn build(b: *std.Build) void {
         .link_libc = true,
     });
     test_mod.addCSourceFiles(.{
-        .files = &.{ "src/test_astro.c", "src/astro.c" },
+        .files = &.{ "src/test_astro.c", "src/astro.c", "src/skymodel.c", "src/optics.c" },
         .flags = &.{ "-std=gnu11", "-fno-sanitize=undefined" },
     });
     const test_exe = b.addExecutable(.{ .name = "test_astro", .root_module = test_mod });
