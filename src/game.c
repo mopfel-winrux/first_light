@@ -875,7 +875,7 @@ int game_run(Config *cfg, Catalog *cat) {
     Screen trace_from = SCR_SESSION;    // who opened the trace mini-game (14 C5)
     // new-game form state
     char ng_site[28], ng_lat[12], ng_lon[12];
-    int ng_bortle = 4, ng_kit = 0, ng_focus = -1;
+    int ng_bortle = 4, ng_focus = -1;
     bool ng_confirm = false;
     snprintf(ng_site, sizeof ng_site, "GHRO");
     snprintf(ng_lat, sizeof ng_lat, "34.696");
@@ -1304,15 +1304,8 @@ int game_run(Config *cfg, Catalog *cat) {
             DrawText(TextFormat("%d", ng_bortle), 66, 314, 14, RAYWHITE);
             if (ui_button((Rectangle){ 88, 308, 30, 26 }, "+") && ng_bortle < 9) ng_bortle++;
 
-            DrawText("how do you start?", 24, 354, 10, (Color){ 130, 140, 160, 255 });
-            if (ui_row((Rectangle){ 24, 368, 340, 20 },
-                       "Beginner: eyes + planisphere (the full journey)", NULL,
-                       ng_kit == 0, RAYWHITE))
-                ng_kit = 0;
-            if (ui_row((Rectangle){ 24, 390, 340, 20 },
-                       "Hobbyist: 60mm kit + binoculars ready to go", NULL,
-                       ng_kit == 1, RAYWHITE))
-                ng_kit = 1;
+            DrawText("you start with your eyes, a planisphere, and the logbook.",
+                     24, 368, 10, (Color){ 130, 140, 160, 255 });
 
             double plat = atof(ng_lat), plon = atof(ng_lon);
             bool valid = plat > -89 && plat < 89 && plon >= -180 && plon <= 180 &&
@@ -1338,10 +1331,6 @@ int game_run(Config *cfg, Catalog *cat) {
                     sv.lat = plat;
                     sv.lon = plon;
                     sv.bortle = ng_bortle;
-                    if (ng_kit == 1) {
-                        sv.owned_scopes |= (1u << 0) | (1u << SCOPE_IDX_BINO_7X50);
-                        sv.owned_acc |= 1u << ACC_POCKET_ATLAS;
-                    }
                     sv.owned_scopes |= SCOPE_MASK_EYE;
                     cfg->latitude = sv.lat;
                     cfg->longitude = sv.lon;
