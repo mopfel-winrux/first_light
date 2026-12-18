@@ -22,7 +22,9 @@ typedef struct {
     double log_dwell_seconds;   // sim-seconds on target before logging allowed
     double dso_vis_offset;      // DSO detection threshold fudge (lower = harder)
     double averted_gain_mag;    // peak averted-vision gain (smooth curve)
-    double sound_volume;        // 0..1 master volume
+    double sound_volume;        // 0..1 effects volume (back-compat name)
+    double music_volume;        // 0..1 generated menu/ceremony music
+    double ambience_volume;     // 0..1 night ambience bed
     double best_view_frac;      // PB re-log pays this x first-time RP (13.4)
     double special_mult;        // tonight's-special RP multiplier (13.1)
     double streak_bonus_pct;    // % RP bonus per consecutive night (SPEC 13.7)

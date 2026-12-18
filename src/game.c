@@ -682,6 +682,10 @@ int game_run(Config *cfg, Catalog *cat) {
             env_log = NULL;
         }
         audio_update(screen == SCR_SESSION, screen == SCR_SESSION && mnt.slewing);
+        // generated music: a drone under the menu, the piece for the 110th
+        audio_music(screen == SCR_MENU ? AUDIO_MUS_MENU
+                    : screen == SCR_CEREMONY ? AUDIO_MUS_CEREMONY
+                                             : AUDIO_MUS_NONE);
         long rp_avail = journal.rp - sv.rp_spent;
 
         // observing programs & achievements: derived from the ledger, so a
@@ -692,7 +696,7 @@ int game_run(Config *cfg, Catalog *cat) {
                                 cfg->longitude, toast, sizeof toast);
             if (pf) {
                 toast_t = 6;
-                audio_ding();
+                audio_sting_certificate();
                 rp_avail = journal.rp - sv.rp_spent;
             }
             if (pf & 2) { // the 110th Messier: the game's ending beat
@@ -991,6 +995,18 @@ int game_run(Config *cfg, Catalog *cat) {
                    audio_set_volume((float)cfg->sound_volume); },
                  { if (cfg->sound_volume < 1) cfg->sound_volume += 0.1;
                    audio_set_volume((float)cfg->sound_volume); });
+            SROW("music volume", TextFormat("%.0f%%", cfg->music_volume * 100),
+                 { if (cfg->music_volume > 0.05) cfg->music_volume -= 0.1;
+                   else cfg->music_volume = 0;
+                   audio_set_music_volume((float)cfg->music_volume); },
+                 { if (cfg->music_volume < 1) cfg->music_volume += 0.1;
+                   audio_set_music_volume((float)cfg->music_volume); });
+            SROW("ambience volume", TextFormat("%.0f%%", cfg->ambience_volume * 100),
+                 { if (cfg->ambience_volume > 0.05) cfg->ambience_volume -= 0.1;
+                   else cfg->ambience_volume = 0;
+                   audio_set_ambience_volume((float)cfg->ambience_volume); },
+                 { if (cfg->ambience_volume < 1) cfg->ambience_volume += 0.1;
+                   audio_set_ambience_volume((float)cfg->ambience_volume); });
             #undef SROW
             if (ch3) {
                 Config tosave = *cfg; // don't persist the save's site override
@@ -1581,6 +1597,30 @@ int game_run(Config *cfg, Catalog *cat) {
                          "Good hour for planets and doubles.");
                 toast_t = 5;
             }
+            { // ambience mixer (SPEC 14 B3): the night tells you about itself.
+              // Wind tracks seeing (worse = windier), crickets track the
+              // season and go quiet under thickening cloud, the home site
+              // keeps a faint mains hum and the occasional neighbor's dog;
+              // dark-site nights are windier and owl country instead.
+                int ay, am, ad, ah2, am2, as2;
+                astro_jd_to_civil(jd, &ay, &am, &ad, &ah2, &am2, &as2);
+                static const float CRICK_SEASON[12] = {
+                    0.02f, 0.03f, 0.10f, 0.35f, 0.70f, 0.95f,
+                    1.00f, 0.95f, 0.75f, 0.40f, 0.10f, 0.03f
+                };
+                float crick = CRICK_SEASON[(am - 1) % 12];
+                if (cloud_now > 0.45f) // they mind the damp before we do
+                    crick *= fmaxf(0.0f, 1.0f - (cloud_now - 0.45f) / 0.15f);
+                float wind = (seeing_now - 1.2f) / 3.0f; // 1.2" calm .. 4.2" boil
+                if (wind < 0.15f) wind = 0.15f;
+                if (wind > 1.0f) wind = 1.0f;
+                bool dark_site = session_bortle <= 2.5f;
+                if (dark_site) wind = fminf(1.0f, wind + 0.25f); // open field
+                audio_ambience(wind, crick,
+                               observe_mode == 0 ? 0.5f : 0.0f,  // mains hum
+                               dark_site ? 1.0f : 0.25f,         // owls
+                               observe_mode == 0 ? 1.0f : 0.0f); // the dog
+            }
             SkyState sky = {
                 .sun_alt_deg = sun_alt,
                 .bortle = session_bortle,
@@ -2051,6 +2091,7 @@ int game_run(Config *cfg, Catalog *cat) {
                     snprintf(bid, sizeof bid, "streak-N%ld", night);
                     sum_bonus = journal_award(&journal, jd, bid, b, "streak bonus");
                 }
+                audio_sting_dawn(); // the night is over
                 screen = SCR_SUMMARY;
             }
 
@@ -2264,6 +2305,7 @@ int game_run(Config *cfg, Catalog *cat) {
                 snprintf(toast, sizeof toast, "%s learned!%s", cn->name,
                          got ? " +25 RP" : "");
                 toast_t = 4;
+                audio_sting_trace();
             }
             if (trace_done_t > 0) {
                 trace_done_t -= GetFrameTime();
@@ -2338,6 +2380,7 @@ int game_run(Config *cfg, Catalog *cat) {
             EndDrawing();
 
             if (do_buy && can_buy) {
+                audio_sting_purchase();
                 sv.rp_spent += cur->price;
                 switch (cur->kind) {
                     case IT_SCOPE:
