@@ -3,6 +3,7 @@
 // With an argument: replay that observations CSV and print the RP total
 // (for checking real ledgers against an awk sum of the rp column).
 #include "journal.h"
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -181,10 +182,26 @@ int main(int argc, char **argv) {
             journal_log_i(&j, 0, jd + 7, &l, 6.0f, 3.0f, 1.0f), 100);
     j.rp_multiplier = 1.0;
 
+    // ---- seasonal return: a new ~90-day apparition pays half first-light ----
+    dwell(&j, &oc); // next night: ordinary chaff, not a new season
+    check_l("re-log inside the season pays base/6",
+            journal_log_i(&j, 0, jd + 8, &l, 6.0f, 3.0f, 1.0f), 1);
+    dwell(&j, &oc); // four months later, under a better sky than the PB
+    check_l("re-log after 90 days pays half first-light",
+            journal_log_i(&j, 0, jd + 128, &l, 2.0f, 2.0f, 1.0f), 25);
+    check_b("seasonal raises its own stinger", j.last_seasonal, 1);
+    check_b("seasonal outranks the PB stinger", j.last_best_view, 0);
+    j.last_seasonal = false;
+    dwell(&j, &cris); // the Moon repeats monthly: no seasonal returns
+    check_l("lunar features never pay seasonal",
+            journal_log_i(&j, 0, jd + 130, &l, 6.0f, 3.0f, 1.0f), 1);
+
     long lived = j.rp;
     Journal j2; // the new 9-column rows must replay to the same lifetime RP
     journal_init(&j2, lg);
     check_l("new-format rows replay to same RP", j2.rp, lived);
+    check_b("seasonal clock replays from the ledger",
+            fabs(journal_last_seen(&j2, "NGC457") - (jd + 128)) < 0.01, 1);
     bv = journal_best_view(&j2, "M42");
     check_b("replayed PB exists", bv != NULL, 1);
     if (bv) check_l("replayed PB kept the record night", (long)bv->bortle, 2);

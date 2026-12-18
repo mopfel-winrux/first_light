@@ -32,9 +32,16 @@ typedef struct {
 // never consume slots (journal_id_is_bonus), so this is lifetime headroom.
 #define JOURNAL_MAX_IDS 2048
 
+// Seasonal return (2026-12-18): an object not logged for a full season has
+// earned a fresh look — the first log of a new ~90-day apparition pays half
+// its first-light value instead of re-log chaff. The second-act income.
+#define JOURNAL_SEASON_DAYS 90.0
+#define JOURNAL_SEASON_FRAC 0.5
+
 typedef struct {
     char logged_ids[JOURNAL_MAX_IDS][16]; // ids ever logged (first-time bonus)
     BestView best[JOURNAL_MAX_IDS]; // PB per id, index-aligned with logged_ids
+    double seen_jd[JOURNAL_MAX_IDS]; // latest eyepiece log per id (0 = none)
     int nlogged;
     long rp;                  // lifetime earned
     Track track[JOURNAL_MAX_TRACK];
@@ -50,6 +57,7 @@ typedef struct {
     char libration_ids[3][16];
     int nlibration;
     bool last_best_view;      // set on a PB re-log; caller shows the stinger
+    bool last_seasonal;       // set on a new-apparition re-log (stinger too)
     // View-quality RP tiers (SPEC 14 A3): a glimpse is not an observation.
     // Thresholds compare against the track's potential visibility.
     float rp_glimpse_vis;     // below this: "glimpsed", pays rp_glimpse_frac
@@ -76,6 +84,9 @@ float journal_view_score(float ap_mm, float bortle, float seeing, float quality)
 
 // Personal-best view for id, or NULL if it has no eyepiece log on record.
 const BestView *journal_best_view(const Journal *j, const char *id);
+
+// JD of the latest log of id (0 if never) — the seasonal-return clock.
+double journal_last_seen(const Journal *j, const char *id);
 
 // Per-frame protocol from the eyepiece:
 //   journal_frame_begin(j);

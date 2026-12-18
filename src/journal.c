@@ -32,7 +32,13 @@ static int logged_add(Journal *j, const char *id) {
     }
     snprintf(j->logged_ids[j->nlogged], 16, "%s", id);
     j->best[j->nlogged] = (BestView){ -1e9f, 0, 0, 0 };
+    j->seen_jd[j->nlogged] = 0;
     return j->nlogged++;
+}
+
+double journal_last_seen(const Journal *j, const char *id) {
+    int i = logged_index(j, id);
+    return i < 0 ? 0 : j->seen_jd[i];
 }
 
 const BestView *journal_best_view(const Journal *j, const char *id) {
@@ -65,24 +71,30 @@ void journal_init(Journal *j, const char *path) {
     char line[256];
     if (!fgets(line, sizeof line, f)) { fclose(f); return; } // header
     while (fgets(line, sizeof line, f)) {
-        char id[16], scope[48];
+        char date[20], id[16], scope[48];
         long rp;
         float bortle, seeing, quality = 1.0f;
         // quality column is new (13.4); older 8-column rows parse without it
-        int nf = sscanf(line, "%*[^,],%15[^,],%ld,%47[^,],%*[^,],%*[^,],%f,%f,%f",
-                        id, &rp, scope, &bortle, &seeing, &quality);
-        if (nf < 2) continue;
+        int nf = sscanf(line, "%19[^,],%15[^,],%ld,%47[^,],%*[^,],%*[^,],%f,%f,%f",
+                        date, id, &rp, scope, &bortle, &seeing, &quality);
+        if (nf < 3) continue;
         j->rp += rp;
         // bonus rows pay their RP but never occupy dedup slots (A4)
         if (journal_id_is_bonus(id)) continue;
         int bi = logged_index(j, id);
         if (bi < 0) bi = logged_add(j, id);
-        if (nf < 5 || bortle <= 0.5f || bi < 0) continue; // not an eyepiece row
+        if (nf < 6 || bortle <= 0.5f || bi < 0) continue; // not an eyepiece row
         float ap = scope_aperture(scope);
         if (ap <= 0) continue;
         float score = journal_view_score(ap, bortle, seeing, quality);
         if (score > j->best[bi].score)
             j->best[bi] = (BestView){ score, ap, bortle, seeing };
+        // latest sighting per id: the seasonal-return clock replays with us
+        int y, mo, dd, h, mi;
+        if (sscanf(date, "%d-%d-%dT%d:%d", &y, &mo, &dd, &h, &mi) == 5) {
+            double rjd = astro_jd_from_civil(y, mo, dd, h, mi, 0);
+            if (rjd > j->seen_jd[bi]) j->seen_jd[bi] = rjd;
+        }
     }
     fclose(f);
 }
@@ -185,15 +197,27 @@ long journal_log_i(Journal *j, int i, double jd,
                      // full ledger must not become an endless x5 well)
             j->best[bi] = (BestView){ score, l->scope->aperture_mm, bortle, seeing };
         }
-    } else if (score > j->best[bi].score) {
-        // best view yet: a fraction of the full first-time payout (13.4)
-        j->best[bi] = (BestView){ score, l->scope->aperture_mm, bortle, seeing };
-        rp = (long)(rp * 5 * j->best_view_frac);
-        j->last_best_view = true;
     } else {
-        rp /= 6;
-        if (rp < 1) rp = 1;
+        bool pb = score > j->best[bi].score;
+        if (pb) // best view yet: the record updates whatever gets paid
+            j->best[bi] = (BestView){ score, l->scope->aperture_mm, bortle, seeing };
+        // Seasonal return: first log of a new apparition pays half the
+        // first-light value. The Moon and planets have no apparitions in
+        // this sense; everything that rises and sets with the year does.
+        if (j->seen_jd[bi] > 0 && jd - j->seen_jd[bi] >= JOURNAL_SEASON_DAYS
+            && strcmp(d->type, "LUN") && strcmp(d->type, "SOL")) {
+            rp = (long)(rp * 5 * JOURNAL_SEASON_FRAC);
+            j->last_seasonal = true;
+        } else if (pb) {
+            // a fraction of the full first-time payout (13.4)
+            rp = (long)(rp * 5 * j->best_view_frac);
+            j->last_best_view = true;
+        } else {
+            rp /= 6;
+            if (rp < 1) rp = 1;
+        }
     }
+    if (bi >= 0) j->seen_jd[bi] = jd;
     rp = (long)(rp * rp_mult);
     if (rp < 1) rp = 1;
     // Event multipliers don't stack: tonight's special (13.1) vs the Messier

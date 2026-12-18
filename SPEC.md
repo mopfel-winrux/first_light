@@ -407,6 +407,11 @@ the CSV ledger wherever possible), accuracy contract is non-negotiable.
   Galilean events as calendar badges, named comets with multi-week apparition arcs.
 - **C3 Collection chains.** Caldwell and Herschel 400-lite walls + programs, open from
   night one alongside Messier (ruled 2026-12-18: no gating on finishing the Messier list).
+  Second-act drop (2026-12-18): the full AL Herschel 400 ships as real dso.csv rows —
+  396 of 400 in the game (three lack a trustworthy magnitude, NGC 650+651 count once as
+  M76) — with Herschel 150 (2500 RP) and Herschel 400 (5000 RP) program rungs. Seasonal
+  return rule: the first log of an object in a new ~90-day apparition pays 0.5× its
+  first-light value (view tiers still apply; Moon/planets excluded, PB stinger yields).
 - **C4 Dawn summary glow-up.** Best catch, sketch thumbnail, plan %, lifetime nights, and a
   tomorrow hook ("Jupiter at opposition in 3 nights; M101 well-placed and unlogged").
 - **C5 QoL sweep.** Purchase + end-night confirmations, journal/settings reachable

@@ -573,7 +573,7 @@ static void journal_programs_tab(const Programs *pg, const Save *sv) {
         int fill = (int)(330.0f * (pg->count[i] > pd->target
                                        ? pd->target : pg->count[i]) / pd->target);
         DrawRectangle(24, y + 20, fill, 7, done ? gold : green);
-        y += 44;
+        y += 40; // 13 programs + achievements must clear 800px
     }
 
     y += 12;
@@ -986,6 +986,7 @@ int game_run(Config *cfg, Catalog *cat) {
         else if (!strcmp(env_journal, "stats")) jtab = 7;
         else if (!strcmp(env_journal, "session")) journal_from = SCR_SESSION;
         else if (!strcmp(env_journal, "caldwell")) jtab = 2;
+        else if (!strcmp(env_journal, "ngc")) jtab = 1;
         else if (env_journal[0] == 'M') // shot rig: select a Messier id
             for (int i = 0; i < cat->nmessier; i++)
                 if (!strcmp(cat->dsos[i].id, env_journal)) {
@@ -4129,9 +4130,30 @@ int game_run(Config *cfg, Catalog *cat) {
             // the wall: click to inspect (Caldwell cells wear their C numbers)
             int cols = jtab < 3 ? 11 : 4;
             int cw2 = jtab < 3 ? 56 : 158;
+            // the Herschel drop made the NGC wall taller than any screen:
+            // the wall scrolls (wheel) when its rows run past the bottom
+            static int wall_scroll = 0;
+            static int wall_tab = -1;
+            if (wall_tab != jtab) { wall_tab = jtab; wall_scroll = 0; }
+            int wrows = cols ? (nwall + cols - 1) / cols : 0;
+            int wvis = (GetScreenHeight() - 104 - 16) / 18;
+            if (wvis < 1) wvis = 1;
+            int wmax = wrows > wvis ? wrows - wvis : 0;
+            if (wmax && GetMouseX() < 24 + cols * cw2 + 20)
+                wall_scroll -= (int)GetMouseWheelMove() * 3;
+            if (wall_scroll > wmax) wall_scroll = wmax;
+            if (wall_scroll < 0) wall_scroll = 0;
+            if (wmax) { // thin scrollbar so the overflow is visible
+                int sx = 24 + cols * cw2 + 2;
+                DrawRectangle(sx, 104, 3, wvis * 18, (Color){ 36, 40, 50, 255 });
+                DrawRectangle(sx, 104 + wall_scroll * wvis * 18 / wrows, 3,
+                              wvis * wvis * 18 / wrows + 1,
+                              (Color){ 90, 96, 112, 255 });
+            }
             for (int i = 0; i < nwall; i++) {
                 int col = i % cols, row = i / cols;
-                int tx2 = 24 + col * cw2, ty2 = 104 + row * 18;
+                if (row < wall_scroll || row >= wall_scroll + wvis) continue;
+                int tx2 = 24 + col * cw2, ty2 = 104 + (row - wall_scroll) * 18;
                 bool got = jtab == 2 ? CALD_GOT(i)
                                      : journal_ever_logged(&journal, wall[i].id);
                 Rectangle rr2 = { (float)tx2 - 3, (float)ty2 - 3, (float)cw2 - 4, 17 };

@@ -1698,17 +1698,24 @@ long eyepiece_frame(EyepieceState *e, const Catalog *cat, const Config *cfg,
     if (earned > 0) {
         audio_log_scratch();
         if (log_first) audio_sting_first();
-        else if (jr->last_best_view) audio_sting_best();
+        else if (jr->last_best_view || jr->last_seasonal) audio_sting_best();
         else audio_ding();
+    }
+    if (jr->last_seasonal) { // stinger: first log of a new apparition
+        jr->last_seasonal = false;
+        e->stinger_t = 2.6f;
+        e->stinger_msg = "FIRST OF THE SEASON";
+        jr->last_best_view = false; // one banner per log
     }
     if (jr->last_best_view) { // stinger: this log beat the personal best
         jr->last_best_view = false;
         e->stinger_t = 2.6f;
+        e->stinger_msg = "BEST VIEW YET";
     }
     if (e->stinger_t > 0) {
         e->stinger_t -= GetFrameTime();
         float fade = e->stinger_t > 2.0f ? 1.0f : e->stinger_t / 2.0f;
-        const char *msg = "BEST VIEW YET";
+        const char *msg = e->stinger_msg ? e->stinger_msg : "BEST VIEW YET";
         DrawText(msg, (int)cx - MeasureText(msg, 26) / 2, 84, 26,
                  (Color){ 235, 210, 140, (unsigned char)(255 * fade) });
     }
