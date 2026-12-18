@@ -17,6 +17,7 @@
 #include "special.h"
 #include "events.h"
 #include "programs.h"
+#include "mentor.h"
 #include "audio.h"
 #include "util.h"
 #include <stdio.h>
@@ -740,10 +741,24 @@ int game_run(Config *cfg, Catalog *cat) {
     if (env_journal) {
         screen = SCR_JOURNAL;
         if (!strcmp(env_journal, "programs")) jtab = 5;
+        else if (env_journal[0] == 'M') // shot rig: select a Messier id
+            for (int i = 0; i < cat->nmessier; i++)
+                if (!strcmp(cat->dsos[i].id, env_journal)) {
+                    journal_sel = i;
+                    break;
+                }
     }
     if (autosession) screen = SCR_CALENDAR;
     if (getenv("STARGAZER_CALENDAR")) screen = SCR_CALENDAR; // stay for shots
     if (getenv("STARGAZER_MENU_SHOT")) screen = SCR_MENU;
+    if (getenv("STARGAZER_NEWGAME")) screen = SCR_NEWGAME; // shot rig
+    if (getenv("STARGAZER_CEREMONY")) { // shot rig: the M110 beat
+        cer_t = 0;
+        cer_nights = 87;
+        cer_jd = now;
+        cer_from = SCR_CALENDAR;
+        screen = SCR_CEREMONY;
+    }
     const char *env_trace = getenv("STARGAZER_TRACE");
     if (env_trace) {
         for (int ci = 0; ci < cat->ncons; ci++)
@@ -1049,6 +1064,16 @@ int game_run(Config *cfg, Catalog *cat) {
                 }
             }
             if (ui_button((Rectangle){ 296, 452, 100, 36 }, "Back")) screen = SCR_MENU;
+            { // the inherited logbook (14.B1): why the journal isn't blank
+                Color ink = { 168, 146, 110, 255 };
+                DrawText("The 60mm in the case was " MENTOR_NAME "'s, who taught you the sky",
+                         24, 512, 12, ink);
+                DrawText("from a gravel pullout north of town. Their logbook came with it -",
+                         24, 530, 12, ink);
+                DrawText("the Messier list half finished, in pencil, the last entry two springs ago.",
+                         24, 548, 12, ink);
+                DrawText("Someone should finish it.", 24, 566, 12, ink);
+            }
             EndDrawing();
 
         } else if (screen == SCR_SETTINGS) {
@@ -1391,8 +1416,16 @@ int game_run(Config *cfg, Catalog *cat) {
                             snprintf(toast, sizeof toast,
                                      "Club slot confirmed for %d/%d", mm, dd);
                         } else {
+                            // the bump has a face (14.B2)
+                            static const char *bumps[3] = {
+                                "D. Okafor has a school group on the 24\"",
+                                "R. Chen has the mirror out for a wash",
+                                "P. Suzuki got there first - doubles list",
+                            };
                             snprintf(toast, sizeof toast,
-                                     "No club slots free that night");
+                                     "No club slot that night - %s",
+                                     bumps[fl_hash2((unsigned)day,
+                                                    sv.world_seed ^ 0xB0B0u) % 3]);
                         }
                         toast_t = 4;
                     }
@@ -1414,6 +1447,31 @@ int game_run(Config *cfg, Catalog *cat) {
                              px + 12, 424, 10, (Color){ 235, 210, 140, 255 });
                     DrawText(step, 24, GetScreenHeight() - 58, 12,
                              (Color){ 235, 210, 140, 255 });
+                }
+            }
+            // club corkboard (14.B2): the club has people in it. One note
+            // when the selected night gives them a reason to be around.
+            if (ACC_HAS(sv.owned_acc, ACC_MEMBERSHIP)) {
+                const char *ck = NULL;
+                unsigned ch4 = fl_hash2((unsigned)day, sv.world_seed ^ 0xC0B0u);
+                if (day == sv.club_booked_night) {
+                    static const char *hosts[3] = {
+                        "R. Chen leaves the dome key out for you.",
+                        "P. Suzuki is in early, after doubles.",
+                        "E. Walsh is sketching the terminator.",
+                    };
+                    ck = hosts[ch4 % 3];
+                } else if (badge[sel] & 16) {
+                    ck = (ch4 & 1) ? "R. Chen pinned up the marathon dusk order."
+                                   : "M. Veltri is fueling the van. all 110.";
+                } else if (badge[sel] & 2) {
+                    ck = (ch4 & 1) ? "M. Veltri is driving out for the peak."
+                                   : "D. Okafor is bringing the scouts to count.";
+                }
+                if (ck) {
+                    DrawText("CLUB CORKBOARD", px + 12, 448, 10,
+                             (Color){ 168, 146, 110, 255 });
+                    DrawText(ck, px + 12, 462, 10, (Color){ 150, 134, 104, 255 });
                 }
             }
             if (toast_t > 0) {
@@ -1460,10 +1518,17 @@ int game_run(Config *cfg, Catalog *cat) {
                     if (observe_mode == 1) {
                         sv.rp_spent += cfg->darksite_cost_rp; // fuel money (13.5)
                         session_bortle = (float)cfg->darksite_bortle;
+                        static const char *ds_who[3] = { // the trip has company (14.B2)
+                            "M. Veltri brought the coffee.",
+                            "E. Walsh called the horizon clear.",
+                            "P. Suzuki is already on doubles.",
+                        };
                         snprintf(toast, sizeof toast,
-                                 "Dark-site trip (-%d RP): Bortle %d skies tonight",
-                                 cfg->darksite_cost_rp, cfg->darksite_bortle);
-                        toast_t = 4;
+                                 "Dark-site trip (-%d RP): Bortle %d skies. %s",
+                                 cfg->darksite_cost_rp, cfg->darksite_bortle,
+                                 ds_who[fl_hash2((unsigned)night,
+                                                 sv.world_seed ^ 0xDA12u) % 3]);
+                        toast_t = 5;
                     }
                     if (sv.club_booked_night == night) { // booked night (13.5)
                         sv.club_booked_night = 0;
@@ -1474,9 +1539,13 @@ int game_run(Config *cfg, Catalog *cat) {
                                      "Clouded out at the club - rain-check "
                                      "voucher for your next booking");
                         } else {
+                            static const char *keyhold[3] = { // 14.B2
+                                "R. Chen", "E. Walsh", "D. Okafor" };
                             snprintf(toast, sizeof toast,
-                                     "The club domes are yours tonight! "
-                                     "Find them in the scope switcher.");
+                                     "Club night - %s left the key out. "
+                                     "The big scopes are in the switcher (T).",
+                                     keyhold[fl_hash2((unsigned)night,
+                                                      sv.world_seed ^ 0xC10Eu) % 3]);
                         }
                         toast_t = 7;
                     }
@@ -1638,6 +1707,14 @@ int game_run(Config *cfg, Catalog *cat) {
                 // test hooks (screenshot rigs; same spirit as AUTOSESSION)
                 if (getenv("STARGAZER_EYEPIECE")) in_eyepiece = true;
                 if (getenv("STARGAZER_PAUSE")) paused = true;
+                if (getenv("STARGAZER_SCOPE")) { // force a scope by index
+                    int fsc = atoi(getenv("STARGAZER_SCOPE"));
+                    if (fsc >= 0 && fsc < OPTICS_NSCOPES &&
+                        (session_scopes >> fsc & 1u)) {
+                        scope_i = fsc;
+                        gear.scope = &OPTICS_SCOPES[scope_i];
+                    }
+                }
                 if (getenv("STARGAZER_FLIGHT")) { // banner render check
                     flight_t = 4.0f;
                     snprintf(flight_scope, sizeof flight_scope, "%s",
@@ -1674,6 +1751,27 @@ int game_run(Config *cfg, Catalog *cat) {
             if (IsKeyPressed(KEY_F)) {
                 gear.filter = (FilterId)next_owned(sv.owned_filters, gear.filter,
                                                    FILT_COUNT, 1);
+            }
+            { // club scopes come with a person (14.B2): once per scope a
+              // night, whoever checked you out on it gets a name.
+                static long club_ck_night = -1;
+                static unsigned club_ck_mask = 0;
+                if (club_ck_night != sv.today) {
+                    club_ck_night = sv.today;
+                    club_ck_mask = 0;
+                }
+                if (gear.scope->club && !(club_ck_mask >> scope_i & 1u) &&
+                    toast_t <= 0) {
+                    club_ck_mask |= 1u << scope_i;
+                    const ClubMember *m =
+                        &CLUB_ROSTER[fl_hash2((unsigned)scope_i,
+                                              sv.world_seed ^ 0xC10Cu) % CLUB_N];
+                    const char *nm = gear.scope->name; // drop the "Club " prefix
+                    if (!strncmp(nm, "Club ", 5)) nm += 5;
+                    snprintf(toast, sizeof toast,
+                             "%s checked you out on the %s.", m->name, nm);
+                    toast_t = 5;
+                }
             }
             if (IsKeyPressed(KEY_M) && sv.mount_level > 0)
                 mount_set_mode(&mnt, next_mount_mode(mnt.mode, sv.mount_level));
@@ -2924,6 +3022,14 @@ int game_run(Config *cfg, Catalog *cat) {
                              "You went looking.";
             DrawText(l3, mx2 - MeasureText(l3, 12) / 2, ty5 + 152, 12,
                      (Color){ 140, 150, 170, tb });
+            { // the inherited logbook, closed (14.B1)
+                float f3 = cer_t < 3.4f ? 0
+                         : cer_t < 5.2f ? (cer_t - 3.4f) / 1.8f : 1.0f;
+                const char *l5 = MENTOR_NAME "'s logbook is complete now. "
+                                 "The last hand in it is yours.";
+                DrawText(l5, mx2 - MeasureText(l5, 12) / 2, ty5 + 180, 12,
+                         (Color){ 168, 146, 110, (unsigned char)(f3 * 255) });
+            }
             if (cer_t > 3.0f) {
                 float pp = 0.6f + 0.4f * sinf((float)GetTime() * 2.0f);
                 const char *l4 = "click to return to the night";
@@ -2986,6 +3092,13 @@ int game_run(Config *cfg, Catalog *cat) {
                 DrawRectangle(24, 86, (int)(400.0f * mdone / (nwall ? nwall : 1)),
                               8, (Color){ 110, 170, 110, 255 });
             }
+            if (jtab == 0) { // legend for the mentor's ticks (14.B1)
+                Color ink = { 172, 148, 108, 220 };
+                DrawLine(434, 90, 436, 93, ink);
+                DrawLine(436, 93, 440, 85, ink);
+                DrawText(MENTOR_NAME "'s hand", 446, 85, 10,
+                         (Color){ 150, 134, 104, 255 });
+            }
 
             // the wall: click to inspect
             int cols = jtab < 2 ? 11 : 4;
@@ -3003,6 +3116,13 @@ int game_run(Config *cfg, Catalog *cat) {
                 if (hov && IsMouseButtonReleased(MOUSE_BUTTON_LEFT)) journal_sel = i;
                 DrawText(wall[i].id, tx2, ty2, 10,
                          got ? (Color){ 130, 190, 130, 255 } : (Color){ 90, 96, 112, 255 });
+                // the mentor's tick (14.B1): their hand, not yours
+                if (jtab == 0 && !got && mentor_note(wall[i].id)) {
+                    int mx3 = tx2 + MeasureText(wall[i].id, 10) + 4;
+                    Color ink = { 172, 148, 108, 220 };
+                    DrawLine(mx3, ty2 + 6, mx3 + 2, ty2 + 9, ink);
+                    DrawLine(mx3 + 2, ty2 + 9, mx3 + 6, ty2 + 1, ink);
+                }
             }
 
             int nlearn = 0;
@@ -3015,7 +3135,10 @@ int game_run(Config *cfg, Catalog *cat) {
             if (journal_sel >= 0 && journal_sel < nwall) {
                 const Dso *d = &wall[journal_sel];
                 bool skybound = strcmp(d->type, "LUN") && strcmp(d->type, "SOL");
-                DrawRectangleLines(jx - 8, 82, 520, 168, (Color){ 60, 66, 80, 255 });
+                // the mentor's entry, if their logbook holds one (14.B1)
+                const MentorEntry *mnote = jtab == 0 ? mentor_note(d->id) : NULL;
+                DrawRectangleLines(jx - 8, 82, 520, mnote ? 212 : 168,
+                                   (Color){ 60, 66, 80, 255 });
                 int ci = skybound ? catalog_nearest_con(cat, d) : -1;
                 Color hd = RAYWHITE, tx3 = { 170, 178, 195, 255 };
                 DrawText(TextFormat("%s%s%s", d->id, d->common[0] ? " - " : "",
@@ -3075,6 +3198,12 @@ int game_run(Config *cfg, Catalog *cat) {
                     DrawText(TextFormat("best view: %.0fmm, Bortle %.0f, seeing %.1f\"",
                                         bv->ap_mm, bv->bortle, bv->seeing),
                              jx + 4, 234, 12, (Color){ 235, 210, 140, 255 });
+                if (mnote) { // their hand, under yours (14.B1)
+                    DrawText(TextFormat("%s, %s:", MENTOR_NAME, mnote->date),
+                             jx + 4, 256, 10, (Color){ 140, 122, 92, 255 });
+                    DrawText(TextFormat("\"%s\"", mnote->note),
+                             jx + 4, 270, 12, (Color){ 172, 148, 108, 255 });
+                }
 
                 // ---- sketch thumbnail (SPEC 14 A2): the journal as notebook ----
                 // newest sketch file for this object, rescanned on selection
@@ -3090,8 +3219,10 @@ int game_run(Config *cfg, Catalog *cat) {
                     sk_ok = sk_night >= 0 && sketch_load(&sk_thumb, sk_file);
                 }
                 bool sk_shown = sk_ok;
+                int pane_y = mnote ? 302 : 258; // below the (grown) pane
                 if (sk_shown) {
-                    Rectangle fr = { (float)(jx + 366), 262, 146, 146 };
+                    Rectangle fr = { (float)(jx + 366), (float)(pane_y + 4),
+                                     146, 146 };
                     DrawRectangleRec(fr, (Color){ 10, 12, 16, 255 });
                     DrawRectangleLinesEx(fr, 1, (Color){ 96, 88, 66, 255 });
                     Vector2 cen = { fr.x + fr.width / 2, fr.y + fr.height / 2 };
@@ -3102,9 +3233,10 @@ int game_run(Config *cfg, Catalog *cat) {
                     DrawText(sk_thumb.date[0]
                                  ? TextFormat("sketched %s", sk_thumb.date)
                                  : "from the sketchbook",
-                             jx + 366, 414, 10, tx3);
+                             jx + 366, pane_y + 156, 10, tx3);
                     static bool sk_exported = false; // test hook, once per run
-                    if (ui_button((Rectangle){ (float)(jx + 366), 430, 146, 24 },
+                    if (ui_button((Rectangle){ (float)(jx + 366),
+                                               (float)(pane_y + 172), 146, 24 },
                                   "Export PNG") ||
                         (!sk_exported && getenv("STARGAZER_EXPORT_SKETCH"))) {
                         sketch_export_png(&sk_thumb, d->id, sk_night);
@@ -3144,9 +3276,10 @@ int game_run(Config *cfg, Catalog *cat) {
                 // where it sits in the sky: mini finder chart (leaves the
                 // right column to the sketch frame when one is displayed)
                 draw_finder_map(cat, d, ci,
-                                (Rectangle){ (float)(jx - 8), 258,
+                                (Rectangle){ (float)(jx - 8), (float)pane_y,
                                              sk_shown ? 362.0f : 520.0f,
-                                             (float)GetScreenHeight() - 258 - 60 });
+                                             (float)(GetScreenHeight() - pane_y
+                                                     - 60) });
                 detail_done:;
             }
 
