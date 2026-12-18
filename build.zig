@@ -43,6 +43,7 @@ pub fn build(b: *std.Build) void {
         "src/events.c",
         "src/audio.c",
         "src/programs.c",
+        "src/marathon.c",
     };
     const cflags_sandbox = cflags ++ [_][]const u8{"-DSTARGAZER_SANDBOX"};
 
@@ -150,8 +151,9 @@ fn addApp(
                 .flags = plat_flags,
                 .language = .objective_c,
             });
-            if (b.sysroot) |sr| {
-                // cross-arch macOS builds need the SDK spelled out
+            // cross-arch macOS builds need the SDK spelled out; zig 0.17
+            // dropped b.sysroot, so take it as a -Dsysroot build option
+            if (b.option([]const u8, "sysroot", "macOS SDK root for cross builds")) |sr| {
                 mod.addFrameworkPath(.{ .cwd_relative = b.fmt("{s}/System/Library/Frameworks", .{sr}) });
                 mod.addLibraryPath(.{ .cwd_relative = b.fmt("{s}/usr/lib", .{sr}) });
                 mod.addSystemIncludePath(.{ .cwd_relative = b.fmt("{s}/usr/include", .{sr}) });

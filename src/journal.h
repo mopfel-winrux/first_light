@@ -41,6 +41,8 @@ typedef struct {
     char special_id[16];      // tonight's featured target ("" = none)
     bool marathon;            // March new-moon night: 2x Messier logs (13.8)
     bool last_best_view;      // set on a PB re-log; caller shows the stinger
+    bool ephemeral;           // in-memory only: never appends to the CSV
+                              // (Marathon Mode runs; defaults false)
     char path[32];            // this save's logbook file
 } Journal;
 

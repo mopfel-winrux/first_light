@@ -17,6 +17,7 @@
 #include "special.h"
 #include "events.h"
 #include "programs.h"
+#include "marathon.h"
 #include "audio.h"
 #include "util.h"
 #include <stdio.h>
@@ -30,7 +31,7 @@
 
 typedef enum { SCR_MENU, SCR_NEWGAME, SCR_SETTINGS, SCR_CALENDAR, SCR_ALIGN,
                SCR_SESSION, SCR_SUMMARY, SCR_SHOP, SCR_JOURNAL, SCR_TRACE,
-               SCR_CEREMONY } Screen;
+               SCR_CEREMONY, SCR_MAR_BRIEF, SCR_MAR_END } Screen;
 
 typedef enum { IT_SCOPE, IT_EP, IT_FILTER, IT_MOUNT, IT_ACC } ItemKind;
 typedef struct {
@@ -580,6 +581,13 @@ int game_run(Config *cfg, Catalog *cat) {
     long cer_nights = 0;
     double cer_jd = 0;
 
+    // Messier Marathon (SPEC 14 C1): one-night score attack, outside the save
+    // slots. While mar.active the session runs on an ephemeral Journal and
+    // nothing is written to disk; leaving marathon mode reloads the real save.
+    Marathon mar;
+    marathon_reset(&mar);
+    bool mar_confirm = false; // abandon-confirm dialog in the session
+
     ChartView chart;
     chart_init(&chart);
 
@@ -657,6 +665,11 @@ int game_run(Config *cfg, Catalog *cat) {
     if (autosession) screen = SCR_CALENDAR;
     if (getenv("STARGAZER_CALENDAR")) screen = SCR_CALENDAR; // stay for shots
     if (getenv("STARGAZER_MENU_SHOT")) screen = SCR_MENU;
+    // marathon hooks: =1 opens the briefing; _RUN autostarts night 0, classic
+    // rig; _SKIP_MIN jumps N sim-minutes past dusk (HUD shots)
+    if (getenv("STARGAZER_MARATHON")) screen = SCR_MAR_BRIEF;
+    bool mar_autorun = getenv("STARGAZER_MARATHON_RUN") != NULL;
+    if (mar_autorun) screen = SCR_MAR_BRIEF;
     const char *env_trace = getenv("STARGAZER_TRACE");
     if (env_trace) {
         for (int ci = 0; ci < cat->ncons; ci++)
@@ -687,7 +700,8 @@ int game_run(Config *cfg, Catalog *cat) {
         // observing programs & achievements: derived from the ledger, so a
         // cheap poll pays out the one-time awards the moment it crosses a
         // threshold (log, trace, shower, ISS — every path lands here)
-        {
+        // (not during a marathon: that journal is ephemeral and off-economy)
+        if (!mar.active) {
             int pf = progs_poll(&progs, &journal, cat, &sv, jd > 0 ? jd : now,
                                 cfg->longitude, toast, sizeof toast);
             if (pf) {
@@ -819,6 +833,12 @@ int game_run(Config *cfg, Catalog *cat) {
                 by3 += 54;
             }
             by3 += 8;
+            // Messier Marathon (SPEC 14 C1): one night, no save touched
+            if (ui_button((Rectangle){ bx2, by3, bw, 40 }, "MESSIER MARATHON")) {
+                marathon_reset(&mar);
+                screen = SCR_MAR_BRIEF;
+            }
+            by3 += 48;
             if (ui_button((Rectangle){ bx2, by3, 180, 40 }, "Settings"))
                 screen = SCR_SETTINGS;
             if (ui_button((Rectangle){ bx2 + bw - 180, by3, 180, 40 }, "Quit")) break;
@@ -1003,6 +1023,106 @@ int game_run(Config *cfg, Catalog *cat) {
             if (ui_button((Rectangle){ 24, (float)sy2 + 12, 120, 34 }, "Back"))
                 screen = SCR_MENU;
             EndDrawing();
+
+        } else if (screen == SCR_MAR_BRIEF) {
+            // Messier Marathon briefing: pick a night and a kit, then the run
+            // borrows sv/journal IN MEMORY — nothing is written to disk.
+            int mact;
+            if (mar_autorun) {
+                mar.night_i = 0;
+                mar.gear = 0;
+                mact = 1;
+                mar_autorun = false;
+            } else {
+                mact = marathon_brief_frame(&mar);
+            }
+            if (mact < 0) screen = SCR_MENU;
+            if (mact > 0) {
+                mar.active = true;
+                mar.night = marathon_night_jd(mar.night_i);
+                if (mar.gear > 0) { // a save slot's gear (read-only peek)
+                    char gp[16];
+                    snprintf(gp, sizeof gp, "save%d.txt", mar.gear);
+                    if (!save_load(&sv, gp)) mar.gear = 0;
+                }
+                if (mar.gear == 0) { // the classic rig
+                    sv.owned_scopes = (1u << 4) | SCOPE_MASK_EYE; // 200mm Dob
+                    sv.owned_eps = (1u << OPTICS_NEYEPIECES) - 1u;
+                    sv.owned_filters = 1u << FILT_NONE;
+                    sv.owned_acc = (1u << ACC_TELRAD) | (1u << ACC_FINDER_9X50)
+                                 | (1u << ACC_FULL_ATLAS);
+                    sv.mount_level = 0;
+                }
+                sv.today = mar.night;
+                sv.world_seed = fl_hash2((unsigned)mar.night, 0x3A11u);
+                sv.targets[0] = 0;
+                sv.club_booked_night = 0;
+                sv.rp_spent = 0; // RP is not the score tonight
+                if (sv.lat != 0 || sv.lon != 0) {
+                    cfg->latitude = sv.lat;
+                    cfg->longitude = sv.lon;
+                    if (sv.bortle > 0) cfg->home_bortle = sv.bortle;
+                }
+                journal_init(&journal, ""); // fresh, and never touches a CSV
+                journal.ephemeral = true;
+                journal.dwell_need_s = cfg->log_dwell_seconds * 0.5; // a race
+                events_init(sv.world_seed);
+                for (int ci = 0; ci < 128; ci++) // you know the sky by now
+                    con_learned[ci] = true;
+                scope_i = best_scope(sv.owned_scopes);
+                ep_i = lowest_power_ep(sv.owned_eps);
+                gear.scope = &OPTICS_SCOPES[scope_i];
+                gear.ep = &OPTICS_EYEPIECES[ep_i];
+                gear.filter = FILT_NONE;
+                mount_init(&mnt);
+                mount_set_mode(&mnt, sv.mount_level >= 2 ? MOUNT_EQ_TRACK
+                                   : sv.mount_level == 1 ? MOUNT_EQ
+                                                         : MOUNT_ALTAZ);
+                eyepiece_init(&eps);
+                wx = weather_for_night(mar.night, sv.world_seed);
+                wx.cloud = 0; // marathon nights run clear (it's an event)
+                session_bortle = (float)cfg->home_bortle;
+                session_scopes = sv.owned_scopes;
+                met_seen = 0;
+                double noon = mar.night + 0.17;
+                double mset = sun_cross(noon, noon + 0.5, -0.5, cfg);
+                night_end = sun_cross(mar.night + 0.6, mar.night + 1.1, -5.0, cfg);
+                jd = mset - 15.0 / 1440.0; // the marathon starts at dusk
+                if (getenv("STARGAZER_MARATHON_SKIP_MIN"))
+                    jd += atoi(getenv("STARGAZER_MARATHON_SKIP_MIN")) / 1440.0;
+                mar.start_jd = jd;
+                chart_speed = cfg->time_scale_chart;
+                in_eyepiece = false;
+                goto_open = false;
+                goto_synced = false;
+                mar_confirm = false;
+                sess_night = -1; // force a fresh session snapshot
+                if (sv.mount_level >= 1) {
+                    unsigned hs = fl_hash2((unsigned)mar.night, sv.world_seed);
+                    al_x = 0.5 + (hs >> 8 & 0xFF) / 255.0 * 1.2;
+                    al_y = ((hs >> 20 & 0xFF) / 255.0 - 0.5) * 2.0;
+                    mnt.polar_error_deg = sqrt(al_x * al_x + al_y * al_y);
+                    screen = SCR_ALIGN;
+                } else {
+                    screen = SCR_SESSION;
+                }
+            }
+
+        } else if (screen == SCR_MAR_END) {
+            // marathon score card; Continue reloads the untouched real save
+            if (marathon_card_frame(&mar, cfg)) {
+                marathon_reset(&mar);
+                have_save = save_load(&sv, save_path);
+                if (!have_save) save_defaults(&sv, now);
+                cfg->latitude = def_lat;
+                cfg->longitude = def_lon;
+                cfg->home_bortle = def_bortle;
+                activate_save(cfg, cat, &sv, &journal, con_learned, &scope_i,
+                              &ep_i, &gear, &mnt, &eps, obs_path);
+                progs_reset(&progs);
+                sess_night = -1;
+                screen = SCR_MENU;
+            }
 
         } else if (screen == SCR_CALENDAR) {
             // ---------- input (keyboard mirrors of the buttons) ----------
@@ -1515,6 +1635,8 @@ int game_run(Config *cfg, Catalog *cat) {
                 }
             }
 
+            if (mar.active && IsKeyPressed(KEY_ESCAPE) && !in_eyepiece)
+                mar_confirm = !mar_confirm; // marathon: Esc = abandon dialog
             if (IsKeyPressed(KEY_TAB)) in_eyepiece = !in_eyepiece;
             if (IsKeyPressed(KEY_ESCAPE) && in_eyepiece) in_eyepiece = false;
             if (IsKeyPressed(KEY_E)) {
@@ -1726,8 +1848,10 @@ int game_run(Config *cfg, Catalog *cat) {
                     over = true;
 
                 // ---- tonight's plan: your picked targets, live ----
-                const Dso *spx = special_for_night(sv.today, sv.world_seed, cat, cfg);
-                if (sv.targets[0] || spx) {
+                // (hidden in marathon mode: the HUD strip is the plan)
+                const Dso *spx = mar.active ? NULL
+                    : special_for_night(sv.today, sv.world_seed, cat, cfg);
+                if ((sv.targets[0] && !mar.active) || spx) {
                     static char plan_hl[16] = "";
                     static double plan_hl_at = -100;
                     char tmp2[256];
@@ -1891,7 +2015,7 @@ int game_run(Config *cfg, Catalog *cat) {
                 }
                 DrawText("right-click chart: aim red-dot finder  |  drag/wheel: pan/zoom",
                          12, (int)by - 16, 10, (Color){ 140, 148, 165, 200 });
-                {
+                if (!mar.active) {
                     const char *step;
                     int sn = first_steps(cat, &sv, &journal, &step);
                     if (sn >= 0)
@@ -1934,6 +2058,8 @@ int game_run(Config *cfg, Catalog *cat) {
                     }
                 }
             }
+            if (mar.active) // marathon strip: count, dawn clock, setting-soon
+                marathon_hud(&mar, cat, &journal, cfg, jd, night_end);
             if (goto_open && !in_eyepiece) {
                 int gx = GetScreenWidth() / 2 - 180, gy = GetScreenHeight() / 2 - 70;
                 DrawRectangle(gx, gy, 360, 130, (Color){ 20, 24, 32, 245 });
@@ -1992,8 +2118,43 @@ int game_run(Config *cfg, Catalog *cat) {
             if (cloud_now > 0.15f)
                 DrawRectangle(0, 0, GetScreenWidth(), GetScreenHeight(),
                               (Color){ 120, 124, 132, (unsigned char)(cloud_now * cloud_now * 150) });
+            if (mar.active && mar_confirm) { // abandon the marathon?
+                int gx = GetScreenWidth() / 2 - 190;
+                int gy = GetScreenHeight() / 2 - 60;
+                DrawRectangle(gx, gy, 380, 120, (Color){ 20, 24, 32, 245 });
+                DrawRectangleLines(gx, gy, 380, 120, (Color){ 90, 98, 118, 255 });
+                DrawText("Abandon the marathon?", gx + 20, gy + 16, 16, RAYWHITE);
+                DrawText("the night and the count are gone. no save is touched.",
+                         gx + 20, gy + 42, 10, (Color){ 150, 158, 175, 255 });
+                if (ui_button((Rectangle){ (float)gx + 20, (float)gy + 70,
+                                           130, 32 }, "Abandon")) {
+                    marathon_reset(&mar);
+                    mar_confirm = false;
+                    over = false;
+                    have_save = save_load(&sv, save_path);
+                    if (!have_save) save_defaults(&sv, now);
+                    cfg->latitude = def_lat;
+                    cfg->longitude = def_lon;
+                    cfg->home_bortle = def_bortle;
+                    activate_save(cfg, cat, &sv, &journal, con_learned,
+                                  &scope_i, &ep_i, &gear, &mnt, &eps, obs_path);
+                    progs_reset(&progs);
+                    sess_night = -1;
+                    screen = SCR_MENU;
+                }
+                if (ui_button((Rectangle){ (float)gx + 162, (float)gy + 70,
+                                           130, 32 }, "Keep going"))
+                    mar_confirm = false;
+            }
             EndDrawing();
 
+            if (over && mar.active) {
+                // marathon dawn: the score card, not the dawn summary — and
+                // no streak, no bonus, no save write
+                marathon_finish(&mar, cat, &journal, cfg, jd);
+                screen = SCR_MAR_END;
+                over = false;
+            }
             if (over) {
                 // dawn summary (SPEC 13.7): diff the ledger against the
                 // session-start snapshots, then settle the streak bonus
@@ -2642,6 +2803,7 @@ int game_run(Config *cfg, Catalog *cat) {
         }
     }
 
-    save_write(&sv, save_path);
+    if (!mar.active) // a marathon's borrowed sv must never reach the disk
+        save_write(&sv, save_path);
     return 0;
 }
