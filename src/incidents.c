@@ -105,16 +105,16 @@ const char *incident_toast(const Incident *inc) {
     switch (inc ? inc->kind : INC_NONE) {
         case INC_DEW:
             return inc->prevented
-                       ? "Dew settling on everything - the heater strip hums quietly."
-                       : "The optics are fogging - dew is creeping onto the glass.";
+                       ? "dew settling on everything - the heater strip hums quietly"
+                       : "the optics are fogging - dew is creeping onto the glass";
         case INC_BATTERY:
-            return "The drive battery is sagging in the cold - tracking is getting lazy.";
+            return "the drive battery is sagging in the cold - tracking is getting lazy";
         case INC_HEADLIGHTS:
-            return "Headlights. Close your eyes... too late.";
+            return "headlights. close your eyes... too late";
         case INC_SATELLITE:
-            return "A satellite slides through the field.";
+            return "a satellite slides through the field";
         case INC_WILDLIFE:
-            return "Something moves in the brush. The dog two farms over has opinions.";
+            return "something moves in the brush. the dog two farms over has opinions";
         default: return "";
     }
 }

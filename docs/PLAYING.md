@@ -40,7 +40,7 @@ Eyepiece: **WASD or arrows** nudge · **wheel** is the focuser knob (**[ ]** too
   precious. Weather forecasts only reach 2-3 days out.
 - **The eyepiece runs in real time.** Without a driven mount the sky drifts —
   keeping a target centered is a skill. Buy the EQ mount, align it on Polaris
-  (the pole is NOT Polaris!), add the motor drive, and one day, GoTo.
+  (the pole is not Polaris), add the motor drive, and one day, GoTo.
 - **Magnification is a tradeoff.** High power spreads light out — galaxies
   vanish. Learn low-power-for-faint, high-power-for-planets like the rest
   of us did.
@@ -95,6 +95,6 @@ Eyepiece: **WASD or arrows** nudge · **wheel** is the focuser knob (**[ ]** too
 ## Files
 
 Your saves (`save1-3.txt`) and logbooks (`observationsN.csv`) live next to
-the executable. Tuning knobs live in `settings.cfg`. Delete none of the rest.
+the executable. Tuning knobs live in `settings.cfg`. Leave the rest alone.
 
-Clear skies!
+Clear skies.
