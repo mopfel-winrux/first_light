@@ -15,6 +15,7 @@ void config_defaults(Config *c) {
     c->time_scale_eyepiece = 1.0;
     c->window_w = 1280;
     c->window_h = 800;
+    c->fullscreen = false;
     c->start_jd = 0.0;
     c->seeing_arcsec = 2.5;
     c->reddot_error_deg = 1.5;
@@ -65,6 +66,7 @@ bool config_load(Config *c, const char *path) {
         else if (!strcmp(key, "time_scale_eyepiece")) c->time_scale_eyepiece = atof(val);
         else if (!strcmp(key, "window_w")) c->window_w = atoi(val);
         else if (!strcmp(key, "window_h")) c->window_h = atoi(val);
+        else if (!strcmp(key, "fullscreen")) c->fullscreen = atoi(val) != 0;
         else if (!strcmp(key, "seeing_arcsec")) c->seeing_arcsec = atof(val);
         else if (!strcmp(key, "reddot_error_deg")) c->reddot_error_deg = atof(val);
         else if (!strcmp(key, "realistic_orientation")) c->realistic_orientation = atoi(val) != 0;
@@ -114,7 +116,8 @@ void config_save(const Config *c, const char *path) {
                     "darksite_bortle", "darksite_cost_rp",
                     "time_scale_chart", "time_scale_chart_min",
                     "time_scale_eyepiece",
-                    "window_w", "window_h", "seeing_arcsec", "reddot_error_deg",
+                    "window_w", "window_h", "fullscreen",
+                    "seeing_arcsec", "reddot_error_deg",
                     "realistic_orientation", "log_dwell_seconds", "dso_vis_offset",
                     "averted_gain_mag", "sound_volume", "music_volume",
                     "ambience_volume", "best_view_frac",
@@ -154,6 +157,7 @@ void config_save(const Config *c, const char *path) {
         c->time_scale_chart, c->time_scale_eyepiece, c->window_w, c->window_h,
         c->seeing_arcsec, c->reddot_error_deg, c->realistic_orientation ? 1 : 0,
         c->log_dwell_seconds, c->dso_vis_offset, c->averted_gain_mag);
+    fprintf(f, "fullscreen = %d\n", c->fullscreen ? 1 : 0);
     fprintf(f, "sound_volume = %g\nmusic_volume = %g\nambience_volume = %g\n",
             c->sound_volume, c->music_volume, c->ambience_volume);
     fprintf(f, "best_view_frac = %g\nspecial_mult = %g\n",

@@ -57,6 +57,12 @@ int main(void) {
     }
     audio_init((float)cfg.sound_volume, (float)cfg.ambience_volume,
                (float)cfg.music_volume);
+    if (cfg.fullscreen && !IsWindowFullscreen()) {
+        // raylib wants the window sized to the monitor before going fullscreen
+        int mon = GetCurrentMonitor();
+        SetWindowSize(GetMonitorWidth(mon), GetMonitorHeight(mon));
+        ToggleFullscreen();
+    }
 
 #ifdef STARGAZER_SANDBOX
     int rc = sandbox_run(&cfg, &cat);
