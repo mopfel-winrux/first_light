@@ -16,6 +16,7 @@ typedef struct {
     float dso_vis_offset;   // detection-threshold fudge (settings.cfg, ~0.3)
     float moon_alt_deg;     // moonlight washes out the sky when it's up
     float moon_illum;       // 0..1
+    float limit_bonus_mag;  // observer steadiness (observing chair: +0.2)
 } SkyState;
 
 // Zenith sky surface brightness for the state (mag/arcsec^2).

@@ -34,6 +34,7 @@ int sandbox_run(Config *cfgp, Catalog *catp) {
     chart_init(&chart);
     Mount mnt;
     mount_init(&mnt);
+    mnt.drift_mult = cfg.drift_multiplier;
     Journal journal;
     journal_init(&journal, "observations.csv");
     journal.dwell_need_s = cfg.log_dwell_seconds;
@@ -129,6 +130,7 @@ int sandbox_run(Config *cfgp, Catalog *catp) {
             config_defaults(&cfg);
             config_load(&cfg, "settings.cfg");
             journal.dwell_need_s = cfg.log_dwell_seconds;
+            mnt.drift_mult = cfg.drift_multiplier;
         }
 
         // ---- time ----

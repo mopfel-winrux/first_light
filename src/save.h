@@ -11,6 +11,8 @@ typedef enum {
     ACC_FULL_ATLAS,
     ACC_TELRAD,
     ACC_FINDER_9X50,
+    ACC_CHAIR,       // observing chair: +0.2 limiting mag (steadiness, real!)
+    ACC_DEW_HEATER,  // owned flag only; the incident deck (14 B6) consumes it
 } AccItem;
 #define ACC_HAS(acc_bits, a) (((acc_bits) >> (a)) & 1u)
 

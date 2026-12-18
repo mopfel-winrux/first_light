@@ -28,13 +28,16 @@ static const char *FIXTURE =
     "2026-07-25T01:56,Oph,25,star chart,-,-,0,0\n"
     "2026-07-31T00:00,RECOVERY,3500,restored after data loss - edit this number if you remember better,-,-,0,0\n"
     "2026-07-26T02:19,M7,120,15x70 binoculars,25mm Plossl,none,4.0,2.2\n"
+    "2026-07-26T04:10,streak-N2461000,55,streak bonus,-,-,0,0\n"
     "2026-07-27T03:00,M7,10,150mm f/8 Dobsonian,25mm Plossl,none,2.0,1.8\n";
 
-// Push a target far enough along the dwell clock to be loggable.
-static void dwell(Journal *j, const Dso *d) {
-    journal_observe(j, d, 3.0f, 0, 1.0f);      // registers the track
-    journal_observe(j, d, 3.0f, 100.0, 1.0f);  // 100 sim-seconds on it
+// Push a target far enough along the dwell clock to be loggable, at the
+// given potential-visibility score (3.0 = comfortably held steady).
+static void dwell_v(Journal *j, const Dso *d, float vis) {
+    journal_observe(j, d, vis, 0, 1.0f);      // registers the track
+    journal_observe(j, d, vis, 100.0, 1.0f);  // 100 sim-seconds on it
 }
+static void dwell(Journal *j, const Dso *d) { dwell_v(j, d, 3.0f); }
 
 int main(int argc, char **argv) {
     if (argc > 1) { // replay an arbitrary ledger, print the derived total
@@ -51,8 +54,10 @@ int main(int argc, char **argv) {
     fclose(f);
     Journal j;
     journal_init(&j, fx);
-    check_l("old ledger: lifetime RP", j.rp, 150 + 25 + 3500 + 120 + 10);
+    check_l("old ledger: lifetime RP", j.rp, 150 + 25 + 3500 + 120 + 55 + 10);
     check_b("old ledger: ids logged", j.nlogged, 4);
+    check_b("streak bonus row holds no dedup slot",
+            journal_ever_logged(&j, "streak-N2461000"), 0);
     const BestView *bv = journal_best_view(&j, "M7");
     check_b("M7 has a PB", bv != NULL, 1);
     if (bv) {
@@ -114,6 +119,43 @@ int main(int argc, char **argv) {
     j.marathon = false;
     j.special_id[0] = 0;
 
+    // ---- view-quality tiers (SPEC 14 A3): a glimpse is not a log ----
+    Dso gal;
+    memset(&gal, 0, sizeof gal);
+    snprintf(gal.id, sizeof gal.id, "NGC891");
+    snprintf(gal.type, sizeof gal.type, "GAL");
+    dwell_v(&j, &gal, 0.3f); // glimpsed: base 20 -> 52 hard -> x0.35 -> x5
+    check_l("glimpsed first log pays 0.35x then x5",
+            journal_log_i(&j, 0, jd + 6, &l, 6.0f, 3.0f, 1.0f), 90);
+    Dso gal2;
+    memset(&gal2, 0, sizeof gal2);
+    snprintf(gal2.id, sizeof gal2.id, "NGC7331");
+    snprintf(gal2.type, sizeof gal2.type, "GAL");
+    dwell_v(&j, &gal2, 0.6f); // seen: 48 hard -> x0.7 -> x5
+    check_l("seen first log pays 0.7x then x5",
+            journal_log_i(&j, 0, jd + 6, &l, 6.0f, 3.0f, 1.0f), 165);
+
+    // ---- resolved globular core: 300mm+ pays +25% on GCs ----
+    Dso gc;
+    memset(&gc, 0, sizeof gc);
+    snprintf(gc.id, sizeof gc.id, "M13");
+    snprintf(gc.type, sizeof gc.type, "GC");
+    Loadout club = { &OPTICS_SCOPES[7], &OPTICS_EYEPIECES[0], FILT_NONE };
+    dwell_v(&j, &gc, 3.0f); // base 15 -> +15/4 -> x5
+    check_l("resolved GC core pays +25% at 610mm",
+            journal_log_i(&j, 0, jd + 7, &club, 6.0f, 3.0f, 1.0f), 90);
+
+    // ---- rp_multiplier scales every payout ----
+    j.rp_multiplier = 2.0;
+    Dso oc;
+    memset(&oc, 0, sizeof oc);
+    snprintf(oc.id, sizeof oc.id, "NGC457");
+    snprintf(oc.type, sizeof oc.type, "OC");
+    dwell_v(&j, &oc, 3.0f); // base 10 -> x5 -> x2
+    check_l("rp_multiplier doubles the payout",
+            journal_log_i(&j, 0, jd + 7, &l, 6.0f, 3.0f, 1.0f), 100);
+    j.rp_multiplier = 1.0;
+
     long lived = j.rp;
     Journal j2; // the new 9-column rows must replay to the same lifetime RP
     journal_init(&j2, lg);
@@ -122,6 +164,35 @@ int main(int argc, char **argv) {
     check_b("replayed PB exists", bv != NULL, 1);
     if (bv) check_l("replayed PB kept the record night", (long)bv->bortle, 2);
     remove(lg);
+
+    // ---- A4 regression: a full dedup ledger must not re-award ----
+    // (Pre-14 bug: 512-slot table + one "streak-N" id per night overflowed
+    // after ~95 streak nights, and progs_poll re-awarded certificates every
+    // poll because journal_ever_logged never became true.)
+    const char *ov = "test_obs_overflow.csv";
+    remove(ov);
+    static Journal jf; // big table: keep it off the stack
+    journal_init(&jf, ov);
+    fprintf(stderr, "(expect ledger-full noise below - that's the test)\n");
+    for (int i = 0; i < JOURNAL_MAX_IDS + 40; i++) { // >600 awards, then some
+        char id[16];
+        snprintf(id, sizeof id, "FILL%04d", i);
+        journal_award(&jf, jd, id, 1, "fill");
+    }
+    check_b("ledger fills to its cap and stops", jf.nlogged, JOURNAL_MAX_IDS);
+    long before = jf.rp;
+    check_l("award on a full ledger is refused",
+            journal_award(&jf, jd, "PROG_M110", 2000, "certificate"), 0);
+    check_l("refused award pays nothing", jf.rp, before);
+    check_l("...and does not double-award either",
+            journal_award(&jf, jd, "PROG_M110", 2000, "certificate"), 0);
+    check_l("bonus ids still pay on a full ledger",
+            journal_award(&jf, jd, "streak-N9", 7, "streak bonus"), 7);
+    check_b("bonus ids take no slot", jf.nlogged, JOURNAL_MAX_IDS);
+    static Journal jf2; // replay must agree with the live total
+    journal_init(&jf2, ov);
+    check_l("overflowed ledger replays to same RP", jf2.rp, jf.rp);
+    remove(ov);
 
     printf(fails ? "\n%d FAILURES\n" : "\nall journal checks passed\n", fails);
     return fails ? 1 : 0;

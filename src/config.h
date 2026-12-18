@@ -25,7 +25,16 @@ typedef struct {
     double sound_volume;        // 0..1 master volume
     double best_view_frac;      // PB re-log pays this x first-time RP (13.4)
     double special_mult;        // tonight's-special RP multiplier (13.1)
-    double streak_bonus_pct;    // % RP bonus per consecutive night (SPEC 13.7)
+    // SPEC 14 A3: view-quality RP tiers + the global economy/feel scales.
+    // (streak_bonus_pct is gone with the streak bonus, C6; old settings.cfg
+    // lines with it still load — unknown keys are ignored.)
+    double rp_glimpse_vis;      // below this potential vis: "glimpsed"
+    double rp_seen_vis;         // below this: "seen"; above: held steady
+    double rp_glimpse_frac;     // glimpsed log pays this x
+    double rp_seen_frac;        // seen log pays this x
+    double rp_multiplier;       // global RP scale
+    double drift_multiplier;    // scales mount drift (0 = training wheels)
+    double seeing_strength;     // scales seeing blur/wobble amplitude
 } Config;
 
 void config_defaults(Config *c);

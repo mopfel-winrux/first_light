@@ -30,7 +30,8 @@ const Eyepiece OPTICS_EYEPIECES[] = {
 };
 const int OPTICS_NEYEPIECES = sizeof OPTICS_EYEPIECES / sizeof *OPTICS_EYEPIECES;
 
-const char *OPTICS_FILTER_NAMES[FILT_COUNT] = { "none", "Moon ND", "UHC", "OIII" };
+const char *OPTICS_FILTER_NAMES[FILT_COUNT] = { "none", "Moon ND", "UHC", "OIII",
+                                                "#21 orange" };
 
 Optics optics_derive(const Loadout *l, bool realistic_orientation) {
     Optics o;
