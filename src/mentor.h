@@ -5,7 +5,7 @@
 // the mentor's half-finished logbook and the club roster. Nothing here
 // reads or writes the save; "player logged" always comes from the ledger.
 
-#define MENTOR_NAME "R. Alvarez"
+#define MENTOR_NAME "P. Steffes"
 
 typedef struct {
     const char *id;    // catalog id ("M13")

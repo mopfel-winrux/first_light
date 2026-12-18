@@ -1,10 +1,10 @@
 // The inherited logbook (SPEC 14 B1) and the club roster (B2).
 //
-// R. Alvarez taught the player the sky and left them the 60mm with the
+// P. Steffes taught the player the sky and left them the 60mm with the
 // logbook still in the case: twenty Messier objects inked across fifteen
 // years, the list half finished. These entries never change and are never
 // saved — the ledger knows what the PLAYER has logged; this file only
-// remembers what Alvarez did.
+// remembers what Steffes did.
 #include "mentor.h"
 #include <string.h>
 
