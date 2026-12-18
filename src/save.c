@@ -52,6 +52,8 @@ bool save_load(Save *s, const char *path) {
         else if (!strcmp(k, "club_book2")) s->club_book2 = atol(v);
         else if (!strcmp(k, "streak")) s->streak = atoi(v);
         else if (!strcmp(k, "last_night")) s->last_night = atol(v);
+        else if (!strcmp(k, "wow_moon")) s->wow_moon = atoi(v);
+        else if (!strcmp(k, "wow_planet")) s->wow_planet = atoi(v);
     }
     fclose(f);
     s->owned_filters |= 1u;
@@ -73,6 +75,7 @@ void save_write(const Save *s, const char *path) {
                "club_book1=%ld\nclub_book2=%ld\n",
             s->club_booked_night, s->club_voucher, s->club_book1, s->club_book2);
     fprintf(f, "streak=%d\nlast_night=%ld\n", s->streak, s->last_night);
+    fprintf(f, "wow_moon=%d\nwow_planet=%d\n", s->wow_moon, s->wow_planet);
     fclose(f);
 }
 

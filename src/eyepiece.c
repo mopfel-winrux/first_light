@@ -1435,8 +1435,15 @@ long eyepiece_frame(EyepieceState *e, const Catalog *cat, const Config *cfg,
     DrawText(l->scope->name, rx + 22, ty, 10, val);
     ty += 20;
     DrawText(TextFormat("%.0fx   field %.2f deg", o.mag, o.tfov_deg), rx, ty, 10, lab); ty += 13;
-    DrawText(TextFormat("exit pupil %.1f mm   lim mag %.1f", o.exit_pupil_mm, t_limit), rx, ty, 10, lab); ty += 13;
-    DrawText(TextFormat("sky %.1f   seeing %.1f\"", bg_sb, sky->seeing_arcsec), rx, ty, 10, lab); ty += 18;
+    // display clamp (14.C5): in daylight the photometric numbers are
+    // meaningless (lim mag -60, sky -124) — say what the eye would say
+    if (sky->sun_alt_deg > -6.0) {
+        DrawText(TextFormat("exit pupil %.1f mm   sky too bright", o.exit_pupil_mm), rx, ty, 10, lab); ty += 13;
+        DrawText(TextFormat("seeing %.1f\"", sky->seeing_arcsec), rx, ty, 10, lab); ty += 18;
+    } else {
+        DrawText(TextFormat("exit pupil %.1f mm   lim mag %.1f", o.exit_pupil_mm, t_limit), rx, ty, 10, lab); ty += 13;
+        DrawText(TextFormat("sky %.1f   seeing %.1f\"", bg_sb, sky->seeing_arcsec), rx, ty, 10, lab); ty += 18;
+    }
 
     DrawText(l->scope->fixed_mag > 0 ? "FIXED OPTICS" : "EYEPIECE", rx, ty, 10, lab);
     ty += 13;
