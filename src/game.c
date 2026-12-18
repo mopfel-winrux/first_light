@@ -988,17 +988,17 @@ int game_run(Config *cfg, Catalog *cat) {
             }
             by3 += 8;
             // Messier Marathon (SPEC 14 C1): one night, no save touched
-            if (ui_button((Rectangle){ bx2, by3, (bw - 8) / 2, 40 },
-                          "MESSIER MARATHON")) {
+            if (ui_button((Rectangle){ bx2, by3, bw, 40 },
+                          "MESSIER MARATHON - one night, all 110")) {
                 marathon_reset(&mar);
                 screen = SCR_MAR_BRIEF;
             }
+            by3 += 48;
             // Just Observe (SPEC 14 C7): the sandbox dressed as a menu
             // option — tonight's real sky over the home site, no economy.
             bool do_justobs =
-                ui_button((Rectangle){ bx2 + (bw - 8) / 2 + 8, by3,
-                                       (bw - 8) / 2, 40 },
-                          "JUST OBSERVE - no clock, no score");
+                ui_button((Rectangle){ bx2, by3, bw, 40 },
+                          "JUST OBSERVE - tonight's sky, no clock, no score");
             by3 += 48;
             if (ui_button((Rectangle){ bx2, by3, 180, 40 }, "Settings"))
                 screen = SCR_SETTINGS;
