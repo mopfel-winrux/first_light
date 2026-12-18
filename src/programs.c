@@ -266,6 +266,8 @@ int progs_poll(Programs *p, Journal *j, const Catalog *cat, const Save *sv,
     return flags;
 }
 
+int progs_lifetime_nights(const Programs *p) { return p->nights; }
+
 int progs_cert_count(const char *obs_path) {
     FILE *f = fopen(obs_path, "r");
     if (!f) return 0;

@@ -49,7 +49,7 @@ static const ShopItem SHOP[] = {
     { IT_SCOPE, 3, 2800,  "the classic light bucket" },
     { IT_SCOPE, 4, 5200,  "serious aperture" },
     { IT_SCOPE, 5, 4200,  "planets and doubles specialist" },
-    { IT_SCOPE, 6, 9000,  "faint-fuzzy endgame glass" },
+    { IT_SCOPE, 6, 7000,  "faint-fuzzy endgame glass" },
     { IT_EP, 0, 250,      "lowest power, widest field" },
     { IT_EP, 3, 350,      "high power for steady nights" },
     { IT_EP, 4, 900,      "82-deg immersion, low power" },
@@ -58,6 +58,7 @@ static const ShopItem SHOP[] = {
     { IT_FILTER, FILT_MOON, 150, "tames lunar glare" },
     { IT_FILTER, FILT_UHC, 700,  "nebulae pop, sky darkens" },
     { IT_FILTER, FILT_OIII, 900, "planetaries and supernova remnants" },
+    { IT_FILTER, FILT_ORANGE, 150, "planetary contrast: belts and caps bite" },
     { IT_MOUNT, 1, 1500,  "EQ mount: drift becomes one-axis" },
     { IT_MOUNT, 2, 1200,  "motor drive: the sky stands still (needs EQ)" },
     { IT_MOUNT, 3, 4500,  "GoTo system: slew to any catalog object (needs motor)" },
@@ -67,6 +68,8 @@ static const ShopItem SHOP[] = {
     { IT_ACC, 3, 800,     "full atlas: every deep-sky object on the chart" },
     { IT_ACC, 4, 250,     "Telrad: bullseye rings make aiming twice as accurate" },
     { IT_ACC, 5, 500,     "9x50 finder: a magnified wide-field view for star hopping" },
+    { IT_ACC, 6, 300,     "observing chair: a braced eye sees 0.2 mag deeper" },
+    { IT_ACC, 7, 250,     "dew heater: humid nights stop ending your sessions" },
 };
 #define NSHOP ((int)(sizeof SHOP / sizeof *SHOP))
 
@@ -94,7 +97,9 @@ static const char *item_name(const ShopItem *it) {
                  : it->index == 1 ? "club membership"
                  : it->index == 2 ? "pocket atlas"
                  : it->index == 3 ? "full atlas"
-                 : it->index == 4 ? "Telrad" : "9x50 finder";
+                 : it->index == 4 ? "Telrad"
+                 : it->index == 5 ? "9x50 finder"
+                 : it->index == 6 ? "observing chair" : "dew heater";
     }
     return "?";
 }
@@ -448,6 +453,11 @@ static void activate_save(Config *cfg, const Catalog *cat, Save *sv, Journal *jr
     jr->dwell_need_s = cfg->log_dwell_seconds;
     jr->best_view_frac = cfg->best_view_frac;
     jr->special_mult = (float)cfg->special_mult;
+    jr->rp_glimpse_vis = (float)cfg->rp_glimpse_vis;
+    jr->rp_seen_vis = (float)cfg->rp_seen_vis;
+    jr->rp_glimpse_frac = (float)cfg->rp_glimpse_frac;
+    jr->rp_seen_frac = (float)cfg->rp_seen_frac;
+    jr->rp_multiplier = cfg->rp_multiplier;
     for (int i = 0; i < 128; i++)
         con_learned[i] = i < cat->ncons && save_is_learned(sv, cat->cons[i].con);
     *scope_i = best_scope(sv->owned_scopes);
@@ -456,6 +466,7 @@ static void activate_save(Config *cfg, const Catalog *cat, Save *sv, Journal *jr
     gear->ep = &OPTICS_EYEPIECES[*ep_i];
     gear->filter = FILT_NONE;
     mount_init(mnt);
+    mnt->drift_mult = cfg->drift_multiplier;
     mount_set_mode(mnt, sv->mount_level >= 2 ? MOUNT_EQ_TRACK
                        : sv->mount_level == 1 ? MOUNT_EQ : MOUNT_ALTAZ);
     eyepiece_init(eps);
@@ -1589,6 +1600,7 @@ int game_run(Config *cfg, Catalog *cat) {
                 .dso_vis_offset = (float)cfg->dso_vis_offset,
                 .moon_alt_deg = (float)moon_alt,
                 .moon_illum = sol0[0].illum,
+                .limit_bonus_mag = ACC_HAS(sv.owned_acc, ACC_CHAIR) ? 0.2f : 0,
             };
             Optics optics = optics_derive(&gear, cfg->realistic_orientation);
 
@@ -2039,18 +2051,15 @@ int game_run(Config *cfg, Catalog *cat) {
                     sum_dark_avail = fmax(0, aend - sess_dark0);
                     sum_dark_used = fmax(0, fmin(jd, aend) - sess_dark0);
                 }
-                // any observed night extends the streak; gaps reset it
+                // SPEC 14 C6: the consecutive-night streak RP bonus is gone
+                // (clouds are the game's weather, not the player's failure).
+                // Old "streak-N" ledger rows still replay their RP; the
+                // surfaced counter is the lifetime nights under the stars
+                // (progs_lifetime_nights). Night bookkeeping stays for saves.
                 if (sv.last_night == night - 1) sv.streak += 1;
                 else if (sv.last_night != night || sv.streak < 1) sv.streak = 1;
                 sv.last_night = night;
                 sum_bonus = 0;
-                int sn2 = sv.streak > 10 ? 10 : sv.streak;
-                long b = (long)(sum_rp * sn2 * cfg->streak_bonus_pct / 100.0);
-                if (b > 0) {
-                    char bid[20];
-                    snprintf(bid, sizeof bid, "streak-N%ld", night);
-                    sum_bonus = journal_award(&journal, jd, bid, b, "streak bonus");
-                }
                 screen = SCR_SUMMARY;
             }
 

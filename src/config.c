@@ -25,7 +25,13 @@ void config_defaults(Config *c) {
     c->sound_volume = 0.7;
     c->best_view_frac = 0.5;
     c->special_mult = 2.5;
-    c->streak_bonus_pct = 2.0;
+    c->rp_glimpse_vis = 0.45;
+    c->rp_seen_vis = 0.80;
+    c->rp_glimpse_frac = 0.35;
+    c->rp_seen_frac = 0.70;
+    c->rp_multiplier = 1.0;
+    c->drift_multiplier = 1.0;
+    c->seeing_strength = 1.0;
 }
 
 static char *trim(char *s) {
@@ -66,7 +72,13 @@ bool config_load(Config *c, const char *path) {
         else if (!strcmp(key, "sound_volume")) c->sound_volume = atof(val);
         else if (!strcmp(key, "best_view_frac")) c->best_view_frac = atof(val);
         else if (!strcmp(key, "special_mult")) c->special_mult = atof(val);
-        else if (!strcmp(key, "streak_bonus_pct")) c->streak_bonus_pct = atof(val);
+        else if (!strcmp(key, "rp_glimpse_vis")) c->rp_glimpse_vis = atof(val);
+        else if (!strcmp(key, "rp_seen_vis")) c->rp_seen_vis = atof(val);
+        else if (!strcmp(key, "rp_glimpse_frac")) c->rp_glimpse_frac = atof(val);
+        else if (!strcmp(key, "rp_seen_frac")) c->rp_seen_frac = atof(val);
+        else if (!strcmp(key, "rp_multiplier")) c->rp_multiplier = atof(val);
+        else if (!strcmp(key, "drift_multiplier")) c->drift_multiplier = atof(val);
+        else if (!strcmp(key, "seeing_strength")) c->seeing_strength = atof(val);
         else if (!strcmp(key, "start_date")) {
             // ISO "YYYY-MM-DD HH:MM" interpreted as UTC
             int y, mo, d, h = 0, mi = 0;
@@ -101,7 +113,9 @@ void config_save(const Config *c, const char *path) {
                     "window_w", "window_h", "seeing_arcsec", "reddot_error_deg",
                     "realistic_orientation", "log_dwell_seconds", "dso_vis_offset",
                     "averted_gain_mag", "sound_volume", "best_view_frac",
-                    "special_mult", "streak_bonus_pct" };
+                    "special_mult", "streak_bonus_pct", "rp_glimpse_vis",
+                    "rp_seen_vis", "rp_glimpse_frac", "rp_seen_frac",
+                    "rp_multiplier", "drift_multiplier", "seeing_strength" };
                 for (unsigned i = 0; i < sizeof keys / sizeof *keys; i++)
                     if (!strcmp(k, keys[i])) known = true;
             }
@@ -113,12 +127,14 @@ void config_save(const Config *c, const char *path) {
     if (!f) return;
     if (nkeep == 0)
         fputs("# First Light settings - every balance knob lives here.\n"
-              "# Reload in-game with F5; the Settings screen edits this file.\n"
+              "# The game reads this file at startup (the Settings screen\n"
+              "# edits it); the sandbox also reloads it live with F5.\n"
               "# Per-save observers override latitude/longitude/home_bortle.\n"
               "# Optional: start_date = YYYY-MM-DD HH:MM (UTC) for testing.\n"
-              "# time_scale_chart_min: chart-speed floor in the game (the night\n"
-              "#   is a budget); streak_bonus_pct: %RP per consecutive night,\n"
-              "#   capped at 10 nights.\n\n",
+              "# time_scale_chart_min: chart-speed floor in the game (the\n"
+              "#   night is a budget). rp_glimpse/seen_vis+frac: view-quality\n"
+              "#   RP tiers; rp_multiplier/drift_multiplier/seeing_strength:\n"
+              "#   global economy / mount-drift / seeing-blur scales.\n\n",
               f);
     for (int i = 0; i < nkeep; i++) fputs(keep[i], f);
     fprintf(f,
@@ -136,7 +152,13 @@ void config_save(const Config *c, const char *path) {
     fprintf(f, "sound_volume = %g\n", c->sound_volume);
     fprintf(f, "best_view_frac = %g\nspecial_mult = %g\n",
             c->best_view_frac, c->special_mult);
-    fprintf(f, "time_scale_chart_min = %g\nstreak_bonus_pct = %g\n",
-            c->time_scale_chart_min, c->streak_bonus_pct);
+    fprintf(f, "time_scale_chart_min = %g\n", c->time_scale_chart_min);
+    fprintf(f, "rp_glimpse_vis = %g\nrp_seen_vis = %g\n"
+               "rp_glimpse_frac = %g\nrp_seen_frac = %g\n",
+            c->rp_glimpse_vis, c->rp_seen_vis,
+            c->rp_glimpse_frac, c->rp_seen_frac);
+    fprintf(f, "rp_multiplier = %g\ndrift_multiplier = %g\n"
+               "seeing_strength = %g\n",
+            c->rp_multiplier, c->drift_multiplier, c->seeing_strength);
     fclose(f);
 }

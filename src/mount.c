@@ -11,6 +11,7 @@ void mount_init(Mount *m) {
     m->lst = 0;
     m->lat = 0;
     m->polar_error_deg = 0;
+    m->drift_mult = 1.0;
     m->last_jd = 0;
     m->slewing = false;
     m->slew_ra = 0;
@@ -56,8 +57,19 @@ void mount_update(Mount *m, double jd, double lon_deg, double lat_deg) {
     } else if (m->mode == MOUNT_EQ_TRACK && m->polar_error_deg > 0.01) {
         // Sloppy polar alignment: the "tracked" field still drifts, mostly in
         // declination, ~3 arcmin/min per degree of error.
-        m->track_dec += m->polar_error_deg * 0.05 * dt_min;
+        m->track_dec += m->polar_error_deg * 0.05 * dt_min * m->drift_mult;
         if (m->track_dec > 89.9) m->track_dec = 89.9;
+    } else if (m->mode != MOUNT_EQ_TRACK && m->drift_mult < 0.999
+               && dt_min > 0) {
+        // drift_multiplier < 1 (settings.cfg): counter a fraction of the
+        // sidereal motion on manual mounts — an accessibility assist, not a
+        // simulation claim. The sky itself stays honest; only the tube
+        // quietly follows it.
+        double ha, dec;
+        astro_altaz_to_hadec(m->aim_alt, m->aim_az, m->lat, &ha, &dec);
+        double dlst = dt_min * (360.985647 / 1440.0); // sidereal deg moved
+        ha -= (1.0 - m->drift_mult) * dlst;
+        astro_hadec_to_altaz(ha, dec, m->lat, &m->aim_alt, &m->aim_az);
     }
 
     if (m->mode == MOUNT_EQ_TRACK) {

@@ -55,4 +55,9 @@ int progs_poll(Programs *p, Journal *j, const Catalog *cat, const Save *sv,
 // Certificates already earned in a logbook file (menu save-slot shelf).
 int progs_cert_count(const char *obs_path);
 
+// Lifetime "nights under the stars": distinct calendar nights with at least
+// one real observation in the ledger (SPEC 14 C6 — the counter that replaced
+// the streak bonus). Valid after any progs_poll.
+int progs_lifetime_nights(const Programs *p);
+
 #endif

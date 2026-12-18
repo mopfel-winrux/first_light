@@ -17,9 +17,18 @@ static int logged_index(const Journal *j, const char *id) {
     return -1;
 }
 
+bool journal_id_is_bonus(const char *id) {
+    return !strncmp(id, "streak-", 7); // per-night bonus rows of older builds
+}
+
 // Register id as logged; PB starts unset until an eyepiece row lands.
+// A full table is loud: silent failure here once meant endless re-awards.
 static int logged_add(Journal *j, const char *id) {
-    if (j->nlogged >= 512) return -1;
+    if (j->nlogged >= JOURNAL_MAX_IDS) {
+        fprintf(stderr, "journal: dedup ledger full (%d ids), cannot register"
+                        " '%s'\n", JOURNAL_MAX_IDS, id);
+        return -1;
+    }
     snprintf(j->logged_ids[j->nlogged], 16, "%s", id);
     j->best[j->nlogged] = (BestView){ -1e9f, 0, 0, 0 };
     return j->nlogged++;
@@ -44,6 +53,11 @@ void journal_init(Journal *j, const char *path) {
     j->dwell_need_s = 20.0;
     j->best_view_frac = 0.5;
     j->special_mult = 2.5f;
+    j->rp_glimpse_vis = 0.45f;
+    j->rp_seen_vis = 0.80f;
+    j->rp_glimpse_frac = 0.35f;
+    j->rp_seen_frac = 0.70f;
+    j->rp_multiplier = 1.0;
     snprintf(j->path, sizeof j->path, "%s", path);
     FILE *f = fopen(path, "r");
     if (!f) return;
@@ -57,9 +71,11 @@ void journal_init(Journal *j, const char *path) {
         int nf = sscanf(line, "%*[^,],%15[^,],%ld,%47[^,],%*[^,],%*[^,],%f,%f,%f",
                         id, &rp, scope, &bortle, &seeing, &quality);
         if (nf < 2) continue;
+        j->rp += rp;
+        // bonus rows pay their RP but never occupy dedup slots (A4)
+        if (journal_id_is_bonus(id)) continue;
         int bi = logged_index(j, id);
         if (bi < 0) bi = logged_add(j, id);
-        j->rp += rp;
         if (nf < 5 || bortle <= 0.5f || bi < 0) continue; // not an eyepiece row
         float ap = scope_aperture(scope);
         if (ap <= 0) continue;
@@ -139,14 +155,32 @@ long journal_log_i(Journal *j, int i, double jd,
     long rp = type_base_rp(d->type);
     // Harder sightings pay more: barely-visible (score ~0-1) up to triple.
     if (vis < 3.0f) rp += (long)((3.0f - vis) * rp * 0.6f);
+    // View-quality tier (SPEC 14 A3): detection is not an observation. A
+    // naked-eye glimpse of M33 must not pay telescope rates; the first-time
+    // x5 below applies AFTER this scaling, so coming back with aperture and
+    // holding it steady is where the money is. Only diffuse deep-sky light
+    // is tiered — a double is split or not, a lunar feature resolved or not,
+    // a planet identified or not (their difficulty pay is the vis bonus).
+    bool tiered = strcmp(d->type, "DBL") && strcmp(d->type, "LUN")
+               && strcmp(d->type, "SOL");
+    if (tiered) {
+        if (vis < j->rp_glimpse_vis) rp = (long)(rp * j->rp_glimpse_frac);
+        else if (vis < j->rp_seen_vis) rp = (long)(rp * j->rp_seen_frac);
+        if (rp < 1) rp = 1;
+    }
+    // Resolved globular core (SPEC 14 A3): 300mm+ turns GCs into star cities.
+    if (l->scope->aperture_mm >= 300.0f && !strcmp(d->type, "GC"))
+        rp += rp / 4;
     float score = journal_view_score(l->scope->aperture_mm, bortle, seeing,
                                      rp_mult);
     int bi = logged_index(j, d->id);
     if (bi < 0) {
-        rp *= 5; // first light on this object
         bi = logged_add(j, d->id);
-        if (bi >= 0)
+        if (bi >= 0) {
+            rp *= 5; // first light on this object (only if registered: a
+                     // full ledger must not become an endless x5 well)
             j->best[bi] = (BestView){ score, l->scope->aperture_mm, bortle, seeing };
+        }
     } else if (score > j->best[bi].score) {
         // best view yet: a fraction of the full first-time payout (13.4)
         j->best[bi] = (BestView){ score, l->scope->aperture_mm, bortle, seeing };
@@ -167,6 +201,8 @@ long journal_log_i(Journal *j, int i, double jd,
         && evmult < 2.0f)
         evmult = 2.0f;
     rp = (long)(rp * evmult);
+    rp = (long)(rp * j->rp_multiplier); // global economy scale (settings.cfg)
+    if (rp < 1) rp = 1;
     j->rp += rp;
 
     FILE *f = fopen(j->path, "a");
@@ -190,7 +226,14 @@ long journal_log_i(Journal *j, int i, double jd,
 long journal_award(Journal *j, double jd, const char *id, long rp,
                    const char *what) {
     if (journal_ever_logged(j, id)) return 0;
-    logged_add(j, id);
+    // Bonus-pattern ids pay without a dedup slot; anything else must land in
+    // the ledger or be refused — paying an unregistered award would re-award
+    // it on every poll (the pre-14 overflow bug).
+    if (!journal_id_is_bonus(id) && logged_add(j, id) < 0) {
+        fprintf(stderr, "journal: award '%s' (+%ld RP) refused: full ledger"
+                        " would re-award it forever\n", id, rp);
+        return 0;
+    }
     j->rp += rp;
     FILE *f = fopen(j->path, "a");
     if (f) {

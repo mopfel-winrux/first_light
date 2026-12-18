@@ -105,6 +105,24 @@ pub fn build(b: *std.Build) void {
     const jtest_run = b.addRunArtifact(jtest_exe);
     const jtest_step = b.step("test-journal", "Run journal economy checks");
     jtest_step.dependOn(&jtest_run.step);
+
+    // Headless economy probe (no raylib): per-gear-tier loggable counts over
+    // the real visibility model (SPEC 14 A3 balance verification).
+    const probe_mod = b.createModule(.{
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    });
+    probe_mod.addCSourceFiles(.{
+        .files = &.{ "src/probe_vis.c", "src/catalog.c", "src/skymodel.c", "src/optics.c", "src/astro.c" },
+        .flags = &.{ "-std=gnu11", "-fno-sanitize=undefined" },
+    });
+    const probe_exe = b.addExecutable(.{ .name = "probe_vis", .root_module = probe_mod });
+    b.installArtifact(probe_exe);
+    const probe_run = b.addRunArtifact(probe_exe);
+    probe_run.setCwd(b.path("."));
+    const probe_step = b.step("probe-vis", "Print loggable-object counts per gear tier");
+    probe_step.dependOn(&probe_run.step);
 }
 
 fn addApp(
@@ -150,12 +168,8 @@ fn addApp(
                 .flags = plat_flags,
                 .language = .objective_c,
             });
-            if (b.sysroot) |sr| {
-                // cross-arch macOS builds need the SDK spelled out
-                mod.addFrameworkPath(.{ .cwd_relative = b.fmt("{s}/System/Library/Frameworks", .{sr}) });
-                mod.addLibraryPath(.{ .cwd_relative = b.fmt("{s}/usr/lib", .{sr}) });
-                mod.addSystemIncludePath(.{ .cwd_relative = b.fmt("{s}/usr/include", .{sr}) });
-            }
+            // macOS builds are native-only (CI uses a mac runner); zig 0.17
+            // removed --sysroot, which cross-arch SDK builds would need.
             mod.linkFramework("Cocoa", .{});
             mod.linkFramework("IOKit", .{});
             mod.linkFramework("CoreVideo", .{});

@@ -450,7 +450,8 @@ long eyepiece_frame(EyepieceState *e, const Catalog *cat, const Config *cfg,
 
     // blur: seeing (arcsec -> px, grows with magnification) + defocus
     bool is_eye = scope_is_eye(l->scope); // naked eye: nothing to focus
-    float seeing_px = (float)(sky->seeing_arcsec / 206265.0 * p.scale);
+    float seeing_px = (float)(sky->seeing_arcsec / 206265.0 * p.scale
+                              * cfg->seeing_strength); // settings.cfg scale
     float defocus = is_eye ? 0 : fabsf(e->focus_pos - e->focus_sharp);
     float defocus_px = defocus * defocus * 60.0f * (float)(Rpx / 300.0);
     float blur_px = seeing_px * 0.5f + defocus_px;
@@ -863,19 +864,31 @@ long eyepiece_frame(EyepieceState *e, const Catalog *cat, const Config *cfg,
                                    (Color){ 28, 29, 33, 255 });
             } else if (i == 3) { // Mars
                 float R = pr < 1.2f ? 1.2f : pr;
-                DrawCircleV(sc, R, (Color){ 226, 130, 80, 255 });
+                // #21 orange: albedo features and the cap gain contrast,
+                // the disk dims slightly (same pattern as UHC on nebulae)
+                bool org = l->filter == FILT_ORANGE;
+                DrawCircleV(sc, R, org ? (Color){ 212, 110, 60, 255 }
+                                       : (Color){ 226, 130, 80, 255 });
                 if (R > 6) DrawCircleV((Vector2){ sc.x, sc.y - R * 0.7f }, R * 0.22f,
-                                       (Color){ 240, 238, 235, 230 }); // polar cap
+                                       (Color){ 240, 238, 235,
+                                                (unsigned char)(org ? 255 : 230) });
+                if (R > 6 && org) // Syrtis-like dusky shading pops in orange
+                    DrawCircleV((Vector2){ sc.x + R * 0.25f, sc.y + R * 0.15f },
+                                R * 0.4f, (Color){ 160, 85, 50, 120 });
             } else if (i == 4) { // Jupiter + Galilean moons
                 float R = pr < 2 ? 2 : pr;
-                DrawCircleV(sc, R, (Color){ 236, 222, 192, 255 });
+                bool org = l->filter == FILT_ORANGE;
+                DrawCircleV(sc, R, org ? (Color){ 222, 200, 158, 255 }
+                                       : (Color){ 236, 222, 192, 255 });
                 if (R > 5) {
+                    unsigned char ba = org ? 255 : 200; // belt contrast
                     DrawRectangle((int)(sc.x - R * 0.9f), (int)(sc.y - R * 0.45f),
                                   (int)(R * 1.8f), (int)(R * 0.22f),
-                                  (Color){ 176, 144, 116, 200 });
+                                  (Color){ 176, 144, 116, ba });
                     DrawRectangle((int)(sc.x - R * 0.95f), (int)(sc.y + R * 0.18f),
                                   (int)(R * 1.9f), (int)(R * 0.2f),
-                                  (Color){ 176, 144, 116, 190 });
+                                  (Color){ 176, 144, 116,
+                                           (unsigned char)(ba - 10) });
                 }
                 float gxy[4][2];
                 solarsys_galilean(jd, gxy);

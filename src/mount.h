@@ -20,6 +20,9 @@ typedef struct {
     double track_ra, track_dec;  // of-date RA/Dec held by the motor drive
     double lst, lat;             // frame context, set by mount_update
     double polar_error_deg;      // residual alignment error -> tracking drift
+    double drift_mult;           // settings.cfg drift_multiplier: 1 = real
+                                 // sidereal drift, <1 partially holds the
+                                 // field for manual mounts (0 = no drift)
     double last_jd;              // for drift integration
     // GoTo slewing (mount_level 3): moves track_ra/dec toward the target.
     bool slewing;
