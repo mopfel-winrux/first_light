@@ -42,6 +42,7 @@ typedef struct {
     // first-wow one-shots (SPEC 14.B4) — old saves default to 0 (not seen)
     int wow_moon;           // the Moon centered in the eyepiece once
     int wow_planet;         // a bright planet centered in the eyepiece once
+    int taught_spotting;    // Steffes's detail-spotting note shown (SPEC 14 A1)
 } Save;
 
 void save_defaults(Save *s, double now_jd);
