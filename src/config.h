@@ -14,6 +14,7 @@ typedef struct {
     double time_scale_chart_min;// chart-speed floor in the game (SPEC 13.3)
     double time_scale_eyepiece; // ... in eyepiece view (1 = real time)
     int window_w, window_h;
+    bool fullscreen;            // start fullscreen (F11 toggles, persisted)
     // 0 = start at the real current time; otherwise ISO date parsed to JD
     double start_jd;
     double seeing_arcsec;       // sandbox seeing (the game rolls weather nightly)

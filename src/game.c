@@ -21,6 +21,7 @@
 #include "util.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include <limits.h>
 #include <math.h>
 #include <string.h>
 #include <time.h>
@@ -155,6 +156,176 @@ static bool logged_before(const Journal *j, int n0, const char *id) {
     for (int i = 0; i < n0 && i < j->nlogged; i++)
         if (!strcmp(j->logged_ids[i], id)) return true;
     return false;
+}
+
+// Which observing night a ledger timestamp belongs to (same convention as
+// programs.c: sessions run sunset..dawn, all inside [night+0.17, night+1.1)).
+static long night_of_jd(double jd) { return (long)floor(jd - 0.11); }
+
+// Is a ledger row's scope column a real instrument (an eyepiece log), or an
+// award row's source note ("star chart", "streak bonus", ...)?
+static bool is_scope_name(const char *s) {
+    for (int i = 0; i < OPTICS_NSCOPES; i++)
+        if (!strcmp(s, OPTICS_SCOPES[i].name)) return true;
+    return false;
+}
+
+// Rows the player never "observed": streak bonuses, certificates,
+// achievements, save-recovery grants. Shown as notes, not objects.
+static bool ledger_row_is_mech(const char *id) {
+    return !strncmp(id, "streak-", 7) || !strncmp(id, "PROG_", 5) ||
+           !strncmp(id, "ACH_", 4) || !strcmp(id, "RECOVERY");
+}
+
+// ---- GoTo name resolution (C5): everything slewable answers ----
+// Case-insensitive prefix match ("jup" finds Jupiter, "alb" Albireo).
+static bool ci_prefix(const char *q, const char *name) {
+    for (; *q; q++, name++) {
+        char a = *q, b = *name;
+        if (a >= 'a' && a <= 'z') a = (char)(a - 32);
+        if (b >= 'a' && b <= 'z') b = (char)(b - 32);
+        if (a != b) return false;
+    }
+    return true;
+}
+static bool ci_eq(const char *q, const char *name) {
+    return ci_prefix(q, name) && strlen(q) == strlen(name);
+}
+
+// DSOs, planets + the Moon, doubles, and the comet currently in the sky.
+// Exact id match wins; otherwise the first name-prefix match (solar system
+// and doubles first, so "M" doesn't shadow "Mizar" behind 300 Messiers).
+static const Dso *goto_find(const Catalog *cat, double jd, const char *q) {
+    const Dso *sold = solarsys_dsos(jd);
+    const Dso *cm = events_comet(jd);
+    for (int i = 0; i < cat->ndsos; i++)
+        if (ci_eq(q, cat->dsos[i].id)) return &cat->dsos[i];
+    for (int i = 0; i < SOLAR_NBODIES; i++)
+        if (ci_eq(q, sold[i].id)) return &sold[i];
+    for (int i = 0; i < cat->ndbls; i++)
+        if (ci_eq(q, cat->dbl_dsos[i].id)) return &cat->dbl_dsos[i];
+    if (cm && ci_eq(q, cm->id)) return cm;
+    for (int i = 0; i < SOLAR_NBODIES; i++)
+        if (ci_prefix(q, sold[i].id)) return &sold[i];
+    for (int i = 0; i < cat->ndbls; i++)
+        if (ci_prefix(q, cat->dbl_dsos[i].id)) return &cat->dbl_dsos[i];
+    if (cm && ci_prefix(q, cm->id)) return cm;
+    for (int i = 0; i < cat->ndsos; i++)
+        if (ci_prefix(q, cat->dsos[i].id)) return &cat->dsos[i];
+    return NULL;
+}
+
+// ---- lifetime stats, derived from the ledger alone (C5 stats page) ----
+typedef struct {
+    int total_logs, distinct;
+    int by_dso, by_lun, by_dbl, by_sol, by_evt;
+    char first_date[12];
+    long best_night_rp;
+    char best_night_date[12];
+    char friend_id[16];   // most-logged object (distinct nights)
+    int friend_nights;
+} LedgerStats;
+
+static void ledger_stats(const char *path, const Catalog *cat, double jd,
+                         LedgerStats *st) {
+    memset(st, 0, sizeof *st);
+    int nlun = 0;
+    const Dso *lund = solarsys_feature_dsos();
+    solarsys_features(&nlun);
+    const Dso *sold = solarsys_dsos(jd); // ids only; the epoch is irrelevant
+    static const char *SHOWER8[8] = { "Quadrantids", "Lyrids", "Eta Aquariids",
+        "Perseids", "Orionids", "Leonids", "Geminids", "Ursids" };
+    static char oid[560][16];
+    static long olast[560];
+    static int ocnt[560];
+    int noid = 0;
+    long cur_night = LONG_MIN, night_rp = 0;
+    char cur_date[12] = "";
+    FILE *f = fopen(path, "r");
+    if (!f) return;
+    char line[256];
+    if (!fgets(line, sizeof line, f)) { fclose(f); return; } // header
+    while (fgets(line, sizeof line, f)) {
+        int y, mo, d, hh, mi;
+        char id[16];
+        long rp;
+        if (sscanf(line, "%d-%d-%dT%d:%d,%15[^,],%ld",
+                   &y, &mo, &d, &hh, &mi, id, &rp) != 7)
+            continue;
+        long night = night_of_jd(astro_jd_from_civil(y, mo, d, hh, mi, 0));
+        if (night != cur_night) { // rows are chronological: one pass suffices
+            if (cur_night != LONG_MIN && night_rp > st->best_night_rp) {
+                st->best_night_rp = night_rp;
+                snprintf(st->best_night_date, sizeof st->best_night_date,
+                         "%s", cur_date);
+            }
+            cur_night = night;
+            night_rp = 0;
+            snprintf(cur_date, sizeof cur_date, "%04d-%02d-%02d", y, mo, d);
+        }
+        night_rp += rp; // bonuses count toward the night's total
+        int cls = -1;   // 0 dso, 1 lunar, 2 double, 3 solar, 4 event
+        if (!strncmp(id, "Comet ", 6) || !strcmp(id, "ISS")) cls = 4;
+        for (int k = 0; k < 8 && cls < 0; k++)
+            if (!strcmp(id, SHOWER8[k])) cls = 4;
+        for (int k = 0; k < SOLAR_NBODIES && cls < 0; k++)
+            if (!strcmp(id, sold[k].id)) cls = 3;
+        for (int k = 0; k < nlun && cls < 0; k++)
+            if (!strcmp(id, lund[k].id)) cls = 1;
+        for (int k = 0; k < cat->ndbls && cls < 0; k++)
+            if (!strcmp(id, cat->dbl_dsos[k].id)) cls = 2;
+        for (int k = 0; k < cat->ndsos && cls < 0; k++)
+            if (!strcmp(id, cat->dsos[k].id)) cls = 0;
+        if (cls < 0) continue; // traces, certificates, bonuses
+        st->total_logs++;
+        if (!st->first_date[0])
+            snprintf(st->first_date, sizeof st->first_date,
+                     "%04d-%02d-%02d", y, mo, d);
+        if (cls == 0) st->by_dso++;
+        else if (cls == 1) st->by_lun++;
+        else if (cls == 2) st->by_dbl++;
+        else if (cls == 3) st->by_sol++;
+        else st->by_evt++;
+        int slot = -1;
+        for (int k = 0; k < noid; k++)
+            if (!strcmp(oid[k], id)) { slot = k; break; }
+        if (slot < 0 && noid < 560) {
+            slot = noid++;
+            snprintf(oid[slot], 16, "%s", id);
+            olast[slot] = night - 1;
+            ocnt[slot] = 0;
+        }
+        if (slot >= 0 && olast[slot] != night) {
+            ocnt[slot]++;
+            olast[slot] = night;
+            if (ocnt[slot] > st->friend_nights) {
+                st->friend_nights = ocnt[slot];
+                snprintf(st->friend_id, sizeof st->friend_id, "%s", oid[slot]);
+            }
+        }
+    }
+    if (cur_night != LONG_MIN && night_rp > st->best_night_rp) {
+        st->best_night_rp = night_rp;
+        snprintf(st->best_night_date, sizeof st->best_night_date, "%s", cur_date);
+    }
+    fclose(f);
+    st->distinct = noid;
+}
+
+// F11 / Settings fullscreen toggle: raylib wants the window sized to the
+// monitor before entering fullscreen, and restored after leaving it.
+static void apply_fullscreen(Config *cfg, bool want) {
+    if (want != IsWindowFullscreen()) {
+        if (want) {
+            int mon = GetCurrentMonitor();
+            SetWindowSize(GetMonitorWidth(mon), GetMonitorHeight(mon));
+            ToggleFullscreen();
+        } else {
+            ToggleFullscreen();
+            SetWindowSize(cfg->window_w, cfg->window_h);
+        }
+    }
+    cfg->fullscreen = IsWindowFullscreen();
 }
 
 static void fmt_time(double jd, const Config *cfg, char *buf, int cap) {
@@ -584,6 +755,8 @@ int game_run(Config *cfg, Catalog *cat) {
     chart_init(&chart);
 
     Screen screen = SCR_MENU;
+    Screen journal_from = SCR_CALENDAR; // who opened the journal (C5)
+    Screen trace_from = SCR_SESSION;    // who opened the trace mini-game (C5)
     // new-game form state
     char ng_site[28], ng_lat[12], ng_lon[12];
     int ng_bortle = 4, ng_kit = 0, ng_focus = -1;
@@ -616,7 +789,7 @@ int game_run(Config *cfg, Catalog *cat) {
     double al_x = 0, al_y = 0;
     // GoTo state
     bool goto_open = false, goto_synced = false;
-    char gbuf[12] = { 0 };
+    char gbuf[20] = { 0 };
     int glen = 0;
     // transient message
     char toast[96] = { 0 };
@@ -653,7 +826,11 @@ int game_run(Config *cfg, Catalog *cat) {
     if (env_journal) {
         screen = SCR_JOURNAL;
         if (!strcmp(env_journal, "programs")) jtab = 5;
+        if (!strcmp(env_journal, "stats")) jtab = 6;
+        if (!strcmp(env_journal, "session")) journal_from = SCR_SESSION;
     }
+    const char *env_goto = getenv("STARGAZER_GOTO"); // shot hook: open + slew
+    if (getenv("STARGAZER_SHOP")) screen = SCR_SHOP;
     if (autosession) screen = SCR_CALENDAR;
     if (getenv("STARGAZER_CALENDAR")) screen = SCR_CALENDAR; // stay for shots
     if (getenv("STARGAZER_MENU_SHOT")) screen = SCR_MENU;
@@ -683,6 +860,15 @@ int game_run(Config *cfg, Catalog *cat) {
         }
         audio_update(screen == SCR_SESSION, screen == SCR_SESSION && mnt.slewing);
         long rp_avail = journal.rp - sv.rp_spent;
+
+        if (IsKeyPressed(KEY_F11)) { // fullscreen anywhere, persisted
+            apply_fullscreen(cfg, !IsWindowFullscreen());
+            Config tosave = *cfg; // never persist the save's site override
+            tosave.latitude = def_lat;
+            tosave.longitude = def_lon;
+            tosave.home_bortle = def_bortle;
+            config_save(&tosave, "settings.cfg");
+        }
 
         // observing programs & achievements: derived from the ledger, so a
         // cheap poll pays out the one-time awards the moment it crosses a
@@ -982,6 +1168,9 @@ int game_run(Config *cfg, Catalog *cat) {
             SROW("realistic eyepiece flip", cfg->realistic_orientation ? "on" : "off",
                  { cfg->realistic_orientation = false; },
                  { cfg->realistic_orientation = true; });
+            SROW("fullscreen (F11)", cfg->fullscreen ? "on" : "off",
+                 { apply_fullscreen(cfg, false); },
+                 { apply_fullscreen(cfg, true); });
             SROW("dark-site Bortle", TextFormat("%d", cfg->darksite_bortle),
                  { if (cfg->darksite_bortle > 1) cfg->darksite_bortle--; },
                  { if (cfg->darksite_bortle < 5) cfg->darksite_bortle++; });
@@ -1203,6 +1392,46 @@ int game_run(Config *cfg, Catalog *cat) {
             } else {
                 DrawText("no forecast yet", px + 12, 158, 12, (Color){ 100, 106, 120, 255 });
             }
+            { // last night at a glance (13.7 follow-up): ledger-derived, so
+              // the dawn summary stays revisitable after it's dismissed
+                static long ln_day = -1, ln_rpkey = -1;
+                static int ln_slot = -1, ln_logs = 0;
+                static long ln_rp = 0;
+                if (ln_day != sv.today || ln_slot != slot || ln_rpkey != journal.rp) {
+                    ln_day = sv.today;
+                    ln_slot = slot;
+                    ln_rpkey = journal.rp;
+                    ln_logs = 0;
+                    ln_rp = 0;
+                    FILE *lf2 = fopen(obs_path, "r");
+                    if (lf2) {
+                        char lb[256];
+                        if (fgets(lb, sizeof lb, lf2))
+                            while (fgets(lb, sizeof lb, lf2)) {
+                                int y2, mo2, d2, h2, mi2;
+                                char lid[16];
+                                long lrp;
+                                if (sscanf(lb, "%d-%d-%dT%d:%d,%15[^,],%ld",
+                                           &y2, &mo2, &d2, &h2, &mi2, lid, &lrp) != 7)
+                                    continue;
+                                if (night_of_jd(astro_jd_from_civil(y2, mo2, d2,
+                                                                    h2, mi2, 0))
+                                    != sv.today - 1)
+                                    continue;
+                                ln_rp += lrp;
+                                bool is_con = false;
+                                for (int c2 = 0; c2 < cat->ncons && !is_con; c2++)
+                                    if (!strcmp(cat->cons[c2].con, lid)) is_con = true;
+                                if (!ledger_row_is_mech(lid) && !is_con) ln_logs++;
+                            }
+                        fclose(lf2);
+                    }
+                }
+                if (sel == 0 && (ln_logs > 0 || ln_rp != 0))
+                    DrawText(TextFormat("last night: %d log%s, %+ld RP", ln_logs,
+                                        ln_logs == 1 ? "" : "s", ln_rp),
+                             px + 12, 204, 10, (Color){ 150, 158, 175, 255 });
+            }
             DrawText(TextFormat("gear: %s", gear.scope->name), px + 12, 220, 10,
                      (Color){ 140, 148, 165, 255 });
             DrawText(TextFormat("mount: %s", MOUNT_NAMES[sv.mount_level > 2 ? 2 : sv.mount_level]),
@@ -1298,6 +1527,53 @@ int game_run(Config *cfg, Catalog *cat) {
                              (Color){ 235, 210, 140, 255 });
                 }
             }
+            { // clouded out tonight? study the charts instead (C5): the trace
+              // mini-game straight from the calendar, no session needed
+                static long sc_day = -1;
+                static int sc_slot2 = -1, sc_cand = -1;
+                static bool sc_cloudy = false;
+                int nlearn2 = 0;
+                for (int c2 = 0; c2 < cat->ncons && c2 < 128; c2++)
+                    if (con_learned[c2]) nlearn2++;
+                static int sc_nlearn = -1;
+                if (sc_day != sv.today || sc_slot2 != slot || sc_nlearn != nlearn2) {
+                    sc_day = sv.today;
+                    sc_slot2 = slot;
+                    sc_nlearn = nlearn2;
+                    Weather twx = weather_for_night(sv.today, sv.world_seed);
+                    events_weather_insurance(sv.today, &twx);
+                    sc_cloudy = twx.cloud >= 0.6f;
+                    sc_cand = -1;
+                    double eve = sv.today + 0.17 + 10.0 / 24.0; // ~22:00 local
+                    for (int c2 = 0; c2 < cat->ncons && c2 < 128 && sc_cand < 0; c2++) {
+                        if (con_learned[c2]) continue;
+                        double cra = atan2(cat->cons[c2].v[1], cat->cons[c2].v[0])
+                                     * 57.29577951;
+                        if (cra < 0) cra += 360.0;
+                        double cdec = asin(cat->cons[c2].v[2]) * 57.29577951;
+                        double calt, caz;
+                        astro_altaz_from_j2000(eve, cfg->longitude, cfg->latitude,
+                                               cra, cdec, &calt, &caz);
+                        if (calt > 15) sc_cand = c2;
+                    }
+                }
+                if (sel == 0 && sc_cloudy && sc_cand >= 0) {
+                    DrawText("tonight looks clouded out", px + 12, 428, 10,
+                             (Color){ 160, 170, 150, 255 });
+                    if (ui_button((Rectangle){ (float)(px + 12), 442, 242, 26 },
+                                  "Study the charts")) {
+                        trace_con = sc_cand;
+                        trace_sel = -1;
+                        trace_flash = 0;
+                        trace_done_t = 0;
+                        trace_build(cat, sc_cand, tn_x, tn_y, tn_mag, &tn_n,
+                                    ts_a, ts_b, ts_done, &ts_n);
+                        jd = sv.today + 0.17 + 10.0 / 24.0; // ledger row dated tonight
+                        trace_from = SCR_CALENDAR;
+                        screen = SCR_TRACE;
+                    }
+                }
+            }
             if (toast_t > 0) {
                 toast_t -= GetFrameTime();
                 DrawText(toast, (GetScreenWidth() - MeasureText(toast, 14)) / 2,
@@ -1317,7 +1593,11 @@ int game_run(Config *cfg, Catalog *cat) {
             EndDrawing();
 
             // ---------- act ----------
-            if (do_journal) { screen = SCR_JOURNAL; continue; }
+            if (do_journal) {
+                journal_from = SCR_CALENDAR;
+                screen = SCR_JOURNAL;
+                continue;
+            }
             if (do_shop) { screen = SCR_SHOP; shop_sel = 0; continue; }
             if (do_quit) { save_write(&sv, save_path); screen = SCR_MENU; continue; }
             if (do_observe) {
@@ -1479,7 +1759,7 @@ int game_run(Config *cfg, Catalog *cat) {
             bool accept = ui_button((Rectangle){ bx2, (float)GetScreenHeight() - 100, 126, 34 }, "Accept");
             bool skipal = ui_button((Rectangle){ bx2, (float)GetScreenHeight() - 58, 126, 30 }, "Skip (sloppy)");
             EndDrawing();
-            if (accept || skipal || IsKeyPressed(KEY_ENTER)) {
+            if (accept || skipal || IsKeyPressed(KEY_ENTER) || env_goto) {
                 mnt.polar_error_deg = err;
                 mount_set_mode(&mnt, sv.mount_level >= 2 ? MOUNT_EQ_TRACK : MOUNT_EQ);
                 screen = SCR_SESSION;
@@ -1685,6 +1965,7 @@ int game_run(Config *cfg, Catalog *cat) {
                             trace_done_t = 0;
                             trace_build(cat, ci, tn_x, tn_y, tn_mag, &tn_n,
                                         ts_a, ts_b, ts_done, &ts_n);
+                            trace_from = SCR_SESSION;
                             screen = SCR_TRACE;
                         }
                     }
@@ -1720,6 +2001,12 @@ int game_run(Config *cfg, Catalog *cat) {
                         goto_open = !goto_open;
                     bx += 70;
                 }
+                if (ui_button((Rectangle){ bx, by, 70, 34 }, "Journal")) {
+                    // browse mid-night: the clock keeps running in there
+                    journal_from = SCR_SESSION;
+                    screen = SCR_JOURNAL;
+                }
+                bx += 78;
                 chart_draw_toggles(&chart, bx, by + 4);
                 if (ui_button((Rectangle){ (float)GetScreenWidth() - 110, by, 100, 34 },
                               "End night"))
@@ -1934,14 +2221,20 @@ int game_run(Config *cfg, Catalog *cat) {
                     }
                 }
             }
+            if (env_goto && frame == 5 && !in_eyepiece) { // shot hook
+                goto_open = true;
+                snprintf(gbuf, sizeof gbuf, "%s", env_goto);
+                glen = (int)strlen(gbuf);
+            }
             if (goto_open && !in_eyepiece) {
                 int gx = GetScreenWidth() / 2 - 180, gy = GetScreenHeight() / 2 - 70;
                 DrawRectangle(gx, gy, 360, 130, (Color){ 20, 24, 32, 245 });
                 DrawRectangleLines(gx, gy, 360, 130, (Color){ 90, 98, 118, 255 });
-                DrawText("GoTo target (e.g. M13):", gx + 16, gy + 12, 12, RAYWHITE);
+                DrawText("GoTo target (e.g. M13, Jupiter, Albireo):",
+                         gx + 16, gy + 12, 12, RAYWHITE);
                 int ch2;
                 while ((ch2 = GetCharPressed()) > 0)
-                    if (glen < 10 && ch2 > 32 && ch2 < 127)
+                    if (glen < (int)sizeof gbuf - 2 && ch2 >= 32 && ch2 < 127)
                         gbuf[glen++] = (char)(ch2 >= 'a' && ch2 <= 'z' ? ch2 - 32 : ch2);
                 if (IsKeyPressed(KEY_BACKSPACE) && glen > 0) glen--;
                 gbuf[glen] = 0;
@@ -1951,22 +2244,24 @@ int game_run(Config *cfg, Catalog *cat) {
                                      : "pointing: unsynced (~0.7 deg error)",
                          gx + 16, gy + 66, 10, (Color){ 150, 158, 175, 255 });
                 bool go = ui_button((Rectangle){ (float)gx + 16, (float)gy + 88, 120, 30 }, "Slew")
-                          || IsKeyPressed(KEY_ENTER);
+                          || IsKeyPressed(KEY_ENTER)
+                          || (env_goto && frame == 10);
                 if (ui_button((Rectangle){ (float)gx + 146, (float)gy + 88, 100, 30 }, "Cancel"))
                     goto_open = false;
                 if (go && glen > 0) {
-                    const Dso *target = NULL;
-                    for (int i = 0; i < cat->ndsos; i++)
-                        if (!strcmp(cat->dsos[i].id, gbuf)) { target = &cat->dsos[i]; break; }
+                    // everything slewable answers: DSOs, planets + Moon,
+                    // doubles, the comet in the sky (exact first, then prefix)
+                    const Dso *target = goto_find(cat, jd, gbuf);
                     if (!target) {
-                        snprintf(toast, sizeof toast, "%s: not in the catalog", gbuf);
+                        snprintf(toast, sizeof toast, "%s: nothing by that name", gbuf);
                         toast_t = 3;
                     } else {
                         double alt, az;
                         astro_altaz_from_j2000(jd, cfg->longitude, cfg->latitude,
                                                target->ra, target->dec, &alt, &az);
                         if (alt < 5) {
-                            snprintf(toast, sizeof toast, "%s is below the horizon", gbuf);
+                            snprintf(toast, sizeof toast, "%s is below the horizon",
+                                     target->id);
                             toast_t = 3;
                         } else {
                             double perr = goto_synced ? 0.08 : 0.7;
@@ -1977,7 +2272,8 @@ int game_run(Config *cfg, Catalog *cat) {
                             double ha, dec;
                             astro_altaz_to_hadec(alt, az, cfg->latitude, &ha, &dec);
                             mount_goto(&mnt, astro_lst_deg(jd, cfg->longitude) - ha, dec);
-                            snprintf(toast, sizeof toast, "Slewing to %s...", gbuf);
+                            snprintf(toast, sizeof toast, "Slewing to %s...",
+                                     target->id);
                             toast_t = 3;
                             goto_open = false;
                         }
@@ -2270,16 +2566,30 @@ int game_run(Config *cfg, Catalog *cat) {
                 DrawText(TextFormat("%s!", cn->name),
                          cx - MeasureText(cn->name, 30) / 2, cy - 20, 30,
                          (Color){ 160, 210, 160, 255 });
-                if (trace_done_t <= 0) screen = SCR_SESSION;
+                if (trace_done_t <= 0) screen = trace_from;
             }
             if (ui_button((Rectangle){ (float)GetScreenWidth() - 180, (float)GetScreenHeight() - 56, 150, 34 },
-                          "Back to session") || IsKeyPressed(KEY_ESCAPE))
-                screen = SCR_SESSION;
+                          trace_from == SCR_SESSION ? "Back to session"
+                                                    : "Back to calendar")
+                || IsKeyPressed(KEY_ESCAPE))
+                screen = trace_from;
             EndDrawing();
 
         } else if (screen == SCR_SHOP) {
             bool do_back = IsKeyPressed(KEY_ESCAPE) || IsKeyPressed(KEY_S);
             bool do_buy = IsKeyPressed(KEY_ENTER);
+            // two-step purchase (C5): first click arms the row, the second
+            // (within 3 s, same item) spends the RP
+            static int buy_arm = -1;
+            static float buy_arm_t = 0;
+            if (buy_arm >= 0) {
+                buy_arm_t -= GetFrameTime();
+                if (buy_arm_t <= 0 || buy_arm != shop_sel) buy_arm = -1;
+            }
+            if (getenv("STARGAZER_BUYARM") && buy_arm < 0) { // shot hook
+                buy_arm = shop_sel;
+                buy_arm_t = 3.0f;
+            }
 
             static const char *TABS[5] = { "Scopes", "Eyepieces", "Filters",
                                            "Mounts", "Extras" };
@@ -2326,10 +2636,12 @@ int game_run(Config *cfg, Catalog *cat) {
             bool prereq_ok = cur->kind != IT_MOUNT || sv.mount_level >= cur->index - 1;
             bool can_buy = !item_owned(&sv, cur) && rp_avail >= cur->price && prereq_ok;
             float by = (float)GetScreenHeight() - 48;
+            bool armed = buy_arm == shop_sel;
             if (ui_button((Rectangle){ 24, by, 220, 36 },
                           item_owned(&sv, cur) ? "Already owned"
                           : !prereq_ok ? "Needs the previous mount tier"
                           : rp_avail < cur->price ? "Not enough RP"
+                          : armed ? TextFormat("Really buy for %ld RP?", cur->price)
                           : TextFormat("Buy - %ld RP", cur->price)))
                 do_buy = true;
             if (ui_button((Rectangle){ 256, by, 140, 36 }, "Back")) do_back = true;
@@ -2337,7 +2649,11 @@ int game_run(Config *cfg, Catalog *cat) {
                      420, (int)by + 12, 12, (Color){ 110, 116, 130, 255 });
             EndDrawing();
 
-            if (do_buy && can_buy) {
+            if (do_buy && can_buy && !armed) { // first click only arms
+                buy_arm = shop_sel;
+                buy_arm_t = 3.0f;
+            } else if (do_buy && can_buy) {
+                buy_arm = -1;
                 sv.rp_spent += cur->price;
                 switch (cur->kind) {
                     case IT_SCOPE:
@@ -2425,14 +2741,18 @@ int game_run(Config *cfg, Catalog *cat) {
 
         } else { // SCR_JOURNAL
             bool back = IsKeyPressed(KEY_ESCAPE);
+            // opened mid-session: the night doesn't wait while you read
+            // (pause first if you want it to)
+            if (journal_from == SCR_SESSION)
+                jd += GetFrameTime() * chart_speed / 86400.0;
             BeginDrawing();
             ui_frame_start();
             ClearBackground((Color){ 14, 16, 22, 255 });
             DrawText("OBSERVING JOURNAL", 24, 20, 20, RAYWHITE);
 
             // collections: first 110 dsos are Messier, the rest NGC/IC
-            static const char *JTABS[6] = { "Messier", "NGC", "Moon", "Doubles",
-                                            "Solar system", "Programs" };
+            static const char *JTABS[7] = { "Messier", "NGC", "Moon", "Doubles",
+                                            "Solar system", "Programs", "Stats" };
             int nlun = 0;
             const Dso *lund = solarsys_feature_dsos();
             solarsys_features(&nlun);
@@ -2441,20 +2761,22 @@ int game_run(Config *cfg, Catalog *cat) {
                                    cat->dbl_dsos, sold };
             int ncoll[5] = { cat->nmessier, cat->ndsos - cat->nmessier,
                              nlun, cat->ndbls, SOLAR_NBODIES };
-            for (int t = 0; t < 6; t++) {
-                int got2 = 0, den;
+            for (int t = 0; t < 7; t++) {
+                int got2 = 0, den = 0;
                 if (t < 5) {
                     den = ncoll[t];
                     for (int i = 0; i < ncoll[t]; i++)
                         if (journal_ever_logged(&journal, coll[t][i].id)) got2++;
-                } else { // Programs tab counts certificates earned
+                } else if (t == 5) { // Programs tab counts certificates earned
                     den = PROGS_N;
                     for (int i = 0; i < PROGS_N; i++)
                         if (progs.done[i]) got2++;
                 }
-                if (ui_button((Rectangle){ (float)(24 + t * 122), 52, 114, 26 },
-                              TextFormat(t == jtab ? "[%s %d/%d]" : "%s %d/%d",
-                                         JTABS[t], got2, den))) {
+                float tbw = t == 6 ? 70 : 114; // Stats tab carries no count
+                if (ui_button((Rectangle){ (float)(24 + t * 122), 52, tbw, 26 },
+                              den ? TextFormat(t == jtab ? "[%s %d/%d]" : "%s %d/%d",
+                                               JTABS[t], got2, den)
+                                  : TextFormat(t == jtab ? "[%s]" : "%s", JTABS[t]))) {
                     jtab = t;
                     journal_sel = 0;
                 }
@@ -2464,6 +2786,59 @@ int game_run(Config *cfg, Catalog *cat) {
             if (journal_sel >= nwall) journal_sel = 0;
             if (jtab == 5)
                 journal_programs_tab(&progs, &sv);
+            if (jtab == 6) { // STATS: a life in the logbook, all ledger-derived
+                static LedgerStats lst;
+                static long lst_key = -1;
+                static int lst_slot = -1;
+                long lkey = journal.rp * 1000 + journal.nlogged;
+                if (lkey != lst_key || slot != lst_slot) {
+                    lst_key = lkey;
+                    lst_slot = slot;
+                    ledger_stats(obs_path, cat, now, &lst);
+                }
+                Color grey = { 150, 158, 175, 255 }, gold = { 235, 210, 140, 255 };
+                Color white = RAYWHITE;
+                int sy3 = 112;
+                #define STATROW(label, val, col) do { \
+                    DrawText(label, 24, sy3, 12, grey); \
+                    DrawText(val, 310, sy3, 12, col); \
+                    sy3 += 26; } while (0)
+                DrawText("A LIFE IN THE LOGBOOK", 24, sy3, 12, gold);
+                sy3 += 28;
+                STATROW("lifetime RP earned", TextFormat("%ld", journal.rp), gold);
+                STATROW("RP spent on gear & trips",
+                        TextFormat("%ld", sv.rp_spent), white);
+                STATROW("RP in hand", TextFormat("%ld", rp_avail), white);
+                sy3 += 8;
+                STATROW("nights under the stars",
+                        TextFormat("%d", progs.nights), white);
+                STATROW("observations logged",
+                        TextFormat("%d", lst.total_logs), white);
+                STATROW("distinct objects seen",
+                        TextFormat("%d", lst.distinct), white);
+                STATROW("     deep sky / lunar / doubles",
+                        TextFormat("%d / %d / %d",
+                                   lst.by_dso, lst.by_lun, lst.by_dbl), grey);
+                STATROW("     solar system / sky events",
+                        TextFormat("%d / %d", lst.by_sol, lst.by_evt), grey);
+                sy3 += 8;
+                STATROW("first log",
+                        lst.first_date[0] ? lst.first_date : "-", white);
+                STATROW("best single night",
+                        lst.best_night_rp > 0
+                            ? TextFormat("%+ld RP (%s)", lst.best_night_rp,
+                                         lst.best_night_date)
+                            : "-", white);
+                if (lst.friend_nights >= 2)
+                    STATROW("old friend",
+                            TextFormat("%s - %d night%s", lst.friend_id,
+                                       lst.friend_nights,
+                                       lst.friend_nights == 1 ? "" : "s"), gold);
+                #undef STATROW
+                if (lst.total_logs == 0)
+                    DrawText("the logbook is empty - get outside", 24, sy3 + 8,
+                             12, (Color){ 100, 106, 120, 255 });
+            }
             int mdone = 0;
             for (int i = 0; i < nwall; i++)
                 if (journal_ever_logged(&journal, wall[i].id)) mdone++;
@@ -2601,7 +2976,13 @@ int game_run(Config *cfg, Catalog *cat) {
             if (jtab < 5) { // the programs tab uses this space
                 int ry2 = 320;
                 DrawText("Recent observations:", 24, ry2 - 20, 12, (Color){ 150, 158, 175, 255 });
-                static char rlines[10][120];
+                // humanized rows (C5): date / id / RP / note, newest first —
+                // never the raw CSV line
+                static struct {
+                    char date[12], id[16], note[64];
+                    long rp;
+                    bool mech; // bonus/recovery row: no object id to show
+                } rrows[8];
                 static int rshown = 0;
                 static long rkey = -1;
                 long key_now = journal.rp * 1000 + journal.nlogged + slot;
@@ -2610,35 +2991,97 @@ int game_run(Config *cfg, Catalog *cat) {
                     rshown = 0;
                     FILE *jf = fopen(obs_path, "r");
                     if (jf) {
-                        char lines[10][120];
+                        char raw[8][200];
                         int nl = 0;
                         char buf[200];
                         if (fgets(buf, sizeof buf, jf)) {
                             while (fgets(buf, sizeof buf, jf)) {
-                                char *nlp = strchr(buf, '\n');
-                                if (nlp) *nlp = 0;
-                                snprintf(lines[nl % 10], 120, "%s", buf);
+                                snprintf(raw[nl % 8], 200, "%s", buf);
                                 nl++;
                             }
                         }
                         fclose(jf);
-                        rshown = nl < 10 ? nl : 10;
-                        for (int k = 0; k < rshown; k++)
-                            snprintf(rlines[k], 120, "%s",
-                                     lines[(nl - rshown + k) % 10]);
+                        int take = nl < 8 ? nl : 8;
+                        for (int k = 0; k < take; k++) { // newest first
+                            const char *src = raw[(nl - 1 - k) % 8];
+                            char date[20], id[16], what[64];
+                            long rp2 = 0;
+                            what[0] = 0;
+                            if (sscanf(src, "%19[^,],%15[^,],%ld,%63[^,\n]",
+                                       date, id, &rp2, what) < 3)
+                                continue;
+                            date[10] = 0; // drop the clock time
+                            snprintf(rrows[rshown].date, 12, "%s", date);
+                            snprintf(rrows[rshown].id, 16, "%s", id);
+                            rrows[rshown].rp = rp2;
+                            rrows[rshown].mech = ledger_row_is_mech(id);
+                            // the 4th column is a note only on award rows;
+                            // on eyepiece logs it's the instrument
+                            bool note = what[0] && strcmp(what, "-") &&
+                                        !is_scope_name(what);
+                            snprintf(rrows[rshown].note, 64, "%.55s",
+                                     note ? what : "");
+                            rshown++;
+                        }
                     }
                 }
-                for (int k = 0; k < rshown; k++)
-                    DrawText(rlines[k], 24, ry2 + k * 16, 10, (Color){ 170, 178, 195, 255 });
+                for (int k = 0; k < rshown; k++) {
+                    Color rc2 = { 170, 178, 195, 255 };
+                    Color dim2 = { 120, 128, 145, 255 };
+                    DrawText(rrows[k].date, 24, ry2 + k * 16, 10, dim2);
+                    if (!rrows[k].mech)
+                        DrawText(rrows[k].id, 112, ry2 + k * 16, 10, rc2);
+                    DrawText(TextFormat("%+ld RP", rrows[k].rp),
+                             228, ry2 + k * 16, 10,
+                             (Color){ 150, 180, 150, 255 });
+                    if (rrows[k].note[0] || rrows[k].mech)
+                        DrawText(rrows[k].note[0] ? rrows[k].note : rrows[k].id,
+                                 300, ry2 + k * 16, 10, dim2);
+                }
                 if (!rshown)
                     DrawText("none yet - get outside", 24, ry2, 10,
                              (Color){ 100, 106, 120, 255 });
             }
 
-            if (ui_button((Rectangle){ 24, (float)GetScreenHeight() - 48, 140, 36 }, "Back"))
+            if (ui_button((Rectangle){ 24, (float)GetScreenHeight() - 48, 140, 36 },
+                          journal_from == SCR_SESSION ? "Back to session" : "Back"))
                 back = true;
+            if (journal_from == SCR_SESSION) {
+                // mid-night visit: the clock runs on, and the volume knob is
+                // reachable without leaving for the main-menu settings
+                int vy = GetScreenHeight() - 42;
+                char tnow[8];
+                fmt_time(jd, cfg, tnow, sizeof tnow);
+                DrawText(TextFormat("%s - the night rolls on while you read", tnow),
+                         180, vy - 16, 10, (Color){ 150, 158, 175, 255 });
+                DrawText("volume", 180, vy + 8, 10, (Color){ 130, 140, 160, 255 });
+                bool vch = false;
+                if (ui_button((Rectangle){ 232, (float)vy, 26, 24 }, "-")) {
+                    cfg->sound_volume = cfg->sound_volume > 0.15 ?
+                                        cfg->sound_volume - 0.1 : 0;
+                    vch = true;
+                }
+                DrawText(TextFormat("%.0f%%", cfg->sound_volume * 100),
+                         266, vy + 6, 12, RAYWHITE);
+                if (ui_button((Rectangle){ 306, (float)vy, 26, 24 }, "+")) {
+                    if (cfg->sound_volume < 1) cfg->sound_volume += 0.1;
+                    if (cfg->sound_volume > 1) cfg->sound_volume = 1;
+                    vch = true;
+                }
+                if (vch) {
+                    audio_set_volume((float)cfg->sound_volume);
+                    Config tosave = *cfg; // keep the save's site out of the cfg
+                    tosave.latitude = def_lat;
+                    tosave.longitude = def_lon;
+                    tosave.home_bortle = def_bortle;
+                    config_save(&tosave, "settings.cfg");
+                }
+            }
             EndDrawing();
-            if (back) screen = SCR_CALENDAR;
+            if (back) {
+                screen = journal_from;
+                journal_from = SCR_CALENDAR;
+            }
         }
     }
 
