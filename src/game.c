@@ -28,6 +28,10 @@
 #define GAME_TITLE "FIRST LIGHT"
 #define GAME_VERSION "demo 0.9"
 
+// sandbox.c (compiled into both binaries). embedded=true is "Just Observe"
+// (SPEC 14 C7): returns to the caller on ESC instead of owning the window.
+int sandbox_run_mode(Config *cfg, Catalog *cat, bool embedded);
+
 typedef enum { SCR_MENU, SCR_NEWGAME, SCR_SETTINGS, SCR_CALENDAR, SCR_ALIGN,
                SCR_SESSION, SCR_SUMMARY, SCR_SHOP, SCR_JOURNAL, SCR_TRACE,
                SCR_CEREMONY } Screen;
@@ -344,15 +348,26 @@ static void draw_cert_plaque(Rectangle r, const char *prog, const char *site,
              (Color){ 200, 170, 100, 255 });
 }
 
-// Journal "Programs" tab: the eight observing programs (progress derived
-// live from the ledger), earned certificates, and the achievement list.
+// Journal "Programs" tab: the observing programs (progress derived live
+// from the ledger), earned certificates, and the achievement list. The
+// post-Messier chains (SPEC 14 C3) sit greyed out until the 110th is inked.
 static void journal_programs_tab(const Programs *pg, const Save *sv) {
     Color grey = { 150, 158, 175, 255 }, gold = { 235, 210, 140, 255 };
     Color green = { 110, 170, 110, 255 };
+    bool m110 = pg->done[PROGS_IDX_M110];
     int y = 100;
     for (int i = 0; i < PROGS_N; i++) {
         const ProgramDef *pd = &PROGS_DEFS[i];
         bool done = pg->done[i];
+        if (pd->post_messier && !m110) { // locked: the list after the list
+            Color dim = { 80, 86, 100, 255 };
+            DrawText(pd->name, 24, y, 14, dim);
+            DrawText("finish the Messier list first", 280, y + 2, 12,
+                     (Color){ 110, 100, 84, 255 });
+            DrawRectangle(24, y + 20, 330, 7, (Color){ 30, 33, 40, 255 });
+            y += 44;
+            continue;
+        }
         DrawText(pd->name, 24, y, 14, done ? gold : RAYWHITE);
         DrawText(TextFormat("%d / %d", pg->count[i], pd->target),
                  280, y + 2, 12, grey);
@@ -739,11 +754,21 @@ int game_run(Config *cfg, Catalog *cat) {
     const char *env_journal = getenv("STARGAZER_JOURNAL");
     if (env_journal) {
         screen = SCR_JOURNAL;
-        if (!strcmp(env_journal, "programs")) jtab = 5;
+        if (!strcmp(env_journal, "programs")) jtab = 6;
+        if (!strcmp(env_journal, "caldwell")) jtab = 2;
     }
     if (autosession) screen = SCR_CALENDAR;
     if (getenv("STARGAZER_CALENDAR")) screen = SCR_CALENDAR; // stay for shots
     if (getenv("STARGAZER_MENU_SHOT")) screen = SCR_MENU;
+    if (getenv("STARGAZER_JUSTOBS")) { // smoke hook: straight into C7
+        Config jo = *cfg;
+        jo.latitude = def_lat;
+        jo.longitude = def_lon;
+        jo.home_bortle = def_bortle;
+        jo.start_jd = 0;
+        sandbox_run_mode(&jo, cat, true);
+        if (shot) return 0; // the sandbox took the screenshot; don't redo it
+    }
     const char *env_trace = getenv("STARGAZER_TRACE");
     if (env_trace) {
         for (int ci = 0; ci < cat->ncons; ci++)
@@ -923,6 +948,12 @@ int game_run(Config *cfg, Catalog *cat) {
                 by3 += 54;
             }
             by3 += 8;
+            // Just Observe (SPEC 14 C7): the sandbox dressed as a menu
+            // option — tonight's real sky over the home site, no economy.
+            bool do_justobs =
+                ui_button((Rectangle){ bx2, by3, bw, 40 },
+                          "JUST OBSERVE - tonight's sky, no clock, no score");
+            by3 += 48;
             if (ui_button((Rectangle){ bx2, by3, 180, 40 }, "Settings"))
                 screen = SCR_SETTINGS;
             if (ui_button((Rectangle){ bx2 + bw - 180, by3, 180, 40 }, "Quit")) break;
@@ -934,6 +965,18 @@ int game_run(Config *cfg, Catalog *cat) {
                      GetScreenWidth() - MeasureText(GAME_VERSION, 10) - 12,
                      GetScreenHeight() - 24, 10, (Color){ 130, 140, 160, 200 });
             EndDrawing();
+            if (do_justobs) {
+                // pristine settings site, the real clock (a planetarium is
+                // not gameplay — determinism governs everything else), all
+                // gear; sandbox_run_mode returns here on ESC
+                Config jo = *cfg;
+                jo.latitude = def_lat;
+                jo.longitude = def_lon;
+                jo.home_bortle = def_bortle;
+                jo.start_jd = 0;
+                audio_music(AUDIO_MUS_NONE);
+                sandbox_run_mode(&jo, cat, true);
+            }
 
         } else if (screen == SCR_NEWGAME) {
             BeginDrawing();
@@ -2945,22 +2988,55 @@ int game_run(Config *cfg, Catalog *cat) {
             DrawText("OBSERVING JOURNAL", 24, 20, 20, RAYWHITE);
 
             // collections: first 110 dsos are Messier, the rest NGC/IC
-            static const char *JTABS[6] = { "Messier", "NGC", "Moon", "Doubles",
-                                            "Solar system", "Programs" };
+            static const char *JTABS[7] = { "Messier", "NGC", "Caldwell",
+                                            "Moon", "Doubles", "Solar system",
+                                            "Programs" };
+            // Caldwell wall (SPEC 14 C3): one cell per Caldwell number,
+            // backed by Dso copies so the detail pane and logging checks
+            // work unchanged. C14 keeps its second half in cald_alt.
+            static Dso cald_wall[PROGS_NCALD];
+            static char cald_alt[PROGS_NCALD][16];
+            static int cald_no[PROGS_NCALD];
+            static int ncald = -1;
+            if (ncald < 0) {
+                ncald = 0;
+                for (int t2 = 0; t2 < PROGS_NCALDTAGS; t2++) {
+                    const Dso *src = NULL;
+                    for (int i = 0; i < cat->ndsos; i++)
+                        if (!strcmp(cat->dsos[i].id, PROGS_CALDWELL[t2].id)) {
+                            src = &cat->dsos[i];
+                            break;
+                        }
+                    if (!src) continue; // tagged object missing from the CSV
+                    if (ncald > 0 &&
+                        cald_no[ncald - 1] == PROGS_CALDWELL[t2].num) {
+                        snprintf(cald_alt[ncald - 1], 16, "%s", src->id);
+                        continue;
+                    }
+                    cald_wall[ncald] = *src;
+                    cald_alt[ncald][0] = 0;
+                    cald_no[ncald] = PROGS_CALDWELL[t2].num;
+                    ncald++;
+                }
+            }
             int nlun = 0;
             const Dso *lund = solarsys_feature_dsos();
             solarsys_features(&nlun);
             const Dso *sold = solarsys_dsos(now);
-            const Dso *coll[5] = { cat->dsos, cat->dsos + cat->nmessier, lund,
-                                   cat->dbl_dsos, sold };
-            int ncoll[5] = { cat->nmessier, cat->ndsos - cat->nmessier,
-                             nlun, cat->ndbls, SOLAR_NBODIES };
-            for (int t = 0; t < 6; t++) {
+            const Dso *coll[6] = { cat->dsos, cat->dsos + cat->nmessier,
+                                   cald_wall, lund, cat->dbl_dsos, sold };
+            int ncoll[6] = { cat->nmessier, cat->ndsos - cat->nmessier,
+                             ncald, nlun, cat->ndbls, SOLAR_NBODIES };
+            #define CALD_GOT(i) (journal_ever_logged(&journal, cald_wall[i].id) \
+                || (cald_alt[i][0] && journal_ever_logged(&journal, cald_alt[i])))
+            for (int t = 0; t < 7; t++) {
                 int got2 = 0, den;
-                if (t < 5) {
+                if (t < 6) {
                     den = ncoll[t];
                     for (int i = 0; i < ncoll[t]; i++)
-                        if (journal_ever_logged(&journal, coll[t][i].id)) got2++;
+                        if (t == 2 ? CALD_GOT(i)
+                                   : journal_ever_logged(&journal, coll[t][i].id))
+                            got2++;
                 } else { // Programs tab counts certificates earned
                     den = PROGS_N;
                     for (int i = 0; i < PROGS_N; i++)
@@ -2973,27 +3049,30 @@ int game_run(Config *cfg, Catalog *cat) {
                     journal_sel = 0;
                 }
             }
-            const Dso *wall = jtab < 5 ? coll[jtab] : NULL;
-            int nwall = jtab < 5 ? ncoll[jtab] : 0;
+            const Dso *wall = jtab < 6 ? coll[jtab] : NULL;
+            int nwall = jtab < 6 ? ncoll[jtab] : 0;
             if (journal_sel >= nwall) journal_sel = 0;
-            if (jtab == 5)
+            if (jtab == 6)
                 journal_programs_tab(&progs, &sv);
             int mdone = 0;
             for (int i = 0; i < nwall; i++)
-                if (journal_ever_logged(&journal, wall[i].id)) mdone++;
-            if (jtab < 5) {
+                if (jtab == 2 ? CALD_GOT(i)
+                              : journal_ever_logged(&journal, wall[i].id))
+                    mdone++;
+            if (jtab < 6) {
                 DrawRectangle(24, 86, 400, 8, (Color){ 40, 44, 52, 255 });
                 DrawRectangle(24, 86, (int)(400.0f * mdone / (nwall ? nwall : 1)),
                               8, (Color){ 110, 170, 110, 255 });
             }
 
-            // the wall: click to inspect
-            int cols = jtab < 2 ? 11 : 4;
-            int cw2 = jtab < 2 ? 56 : 158;
+            // the wall: click to inspect (Caldwell cells wear their C numbers)
+            int cols = jtab < 3 ? 11 : 4;
+            int cw2 = jtab < 3 ? 56 : 158;
             for (int i = 0; i < nwall; i++) {
                 int col = i % cols, row = i / cols;
                 int tx2 = 24 + col * cw2, ty2 = 104 + row * 18;
-                bool got = journal_ever_logged(&journal, wall[i].id);
+                bool got = jtab == 2 ? CALD_GOT(i)
+                                     : journal_ever_logged(&journal, wall[i].id);
                 Rectangle rr2 = { (float)tx2 - 3, (float)ty2 - 3, (float)cw2 - 4, 17 };
                 bool hov = CheckCollisionPointRec(GetMousePosition(), rr2);
                 if (i == journal_sel)
@@ -3001,9 +3080,11 @@ int game_run(Config *cfg, Catalog *cat) {
                 else if (hov)
                     DrawRectangleRec(rr2, (Color){ 32, 36, 48, 255 });
                 if (hov && IsMouseButtonReleased(MOUSE_BUTTON_LEFT)) journal_sel = i;
-                DrawText(wall[i].id, tx2, ty2, 10,
+                DrawText(jtab == 2 ? TextFormat("C%d", cald_no[i]) : wall[i].id,
+                         tx2, ty2, 10,
                          got ? (Color){ 130, 190, 130, 255 } : (Color){ 90, 96, 112, 255 });
             }
+            #undef CALD_GOT
 
             int nlearn = 0;
             for (int i = 0; i < cat->ncons && i < 128; i++) if (con_learned[i]) nlearn++;
@@ -3150,7 +3231,7 @@ int game_run(Config *cfg, Catalog *cat) {
                 detail_done:;
             }
 
-            if (jtab < 5) { // the programs tab uses this space
+            if (jtab < 6) { // the programs tab uses this space
                 int ry2 = 320;
                 DrawText("Recent observations:", 24, ry2 - 20, 12, (Color){ 150, 158, 175, 255 });
                 static char rlines[10][120];
