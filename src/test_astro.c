@@ -2,6 +2,7 @@
 // Reference values from standard sources (Meeus worked examples) plus
 // positions cross-checked against astropy (see tools/verify_astro.py).
 #include "astro.h"
+#include "skymodel.h"
 #include <stdio.h>
 #include <math.h>
 #include <stdlib.h>
@@ -84,6 +85,30 @@ int main(void) {
     // Refraction: ~28.7 arcmin at 0 deg true altitude (Saemundsson)
     check("refraction at horizon (arcmin)",
           (astro_apparent_alt(0.0) - 0.0) * 60.0, 28.75, 1.5);
+
+    // ---- Moonlight showpiece floor (SPEC 14 A3 family; synthesis P1 #1) ----
+    // A gibbous moon must degrade M42 at 150mm to a lower view tier, never
+    // cull it (vis_pot = vis + 0.6*0.85 must clear the 0.25 eyepiece cull);
+    // a faint low-SB galaxy gets no relief and stays gone. Bortle 4 home sky.
+    {
+        SkyState dark = { .sun_alt_deg = -30, .bortle = 4, .seeing_arcsec = 2.5f,
+                          .transparency = 1.0f, .moon_alt_deg = -10, .moon_illum = 0 };
+        SkyState gibb = dark;
+        gibb.moon_alt_deg = 45;
+        gibb.moon_illum = 0.85f;
+        Loadout l = { &OPTICS_SCOPES[3], &OPTICS_EYEPIECES[1], FILT_NONE };
+        Optics o = optics_derive(&l, false);
+        Dso m42 = { .id = "M42", .type = "EN", .mag = 4.0f, .maj = 65, .min = 60 };
+        Dso ngc = { .id = "NGC1055", .type = "GAL", .mag = 10.6f, .maj = 7.6f, .min = 2.6f };
+        float vd = sky_dso_visibility(&dark, &l, &o, &m42);
+        float vg = sky_dso_visibility(&gibb, &l, &o, &m42);
+        float fg = sky_dso_visibility(&gibb, &l, &o, &ngc);
+        printf("moonlight floor: M42 dark %.2f gibbous %.2f | NGC1055 gibbous %.2f\n",
+               vd, vg, fg);
+        if (!(vg + 0.51f > 0.25f)) { printf("FAIL M42 culled under gibbous moon\n"); fails++; }
+        if (!(vg < vd - 0.3f)) { printf("FAIL moonlight costs M42 nothing\n"); fails++; }
+        if (!(fg + 0.51f <= 0.25f)) { printf("FAIL faint galaxy survives gibbous moon\n"); fails++; }
+    }
 
     printf(fails ? "\n%d FAILURES\n" : "\nall astro checks passed\n", fails);
     return fails ? 1 : 0;

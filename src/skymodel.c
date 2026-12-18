@@ -176,6 +176,25 @@ float sky_dso_visibility(const SkyState *s, const Loadout *l, const Optics *o,
     float vis = contrast + size_gain + ap_gain + eye_bonus - dark_penalty
               - faint_pen + type_off + s->dso_vis_offset;
 
+    // Moonlight washes out an object's faint wings, not its core. The
+    // uniform-ellipse SB above treats M42 as its whole 65' isophote, so a
+    // gibbous moon's ~2-3 mag of sky brightening drove showpieces below the
+    // cull — when in life a 6" shows M42's Huygens core on any moonlit night.
+    // Give back part of the moon's contrast penalty in proportion to the
+    // object's integrated-brightness margin over the MOONLIT extended-object
+    // budget (the same quantity faint_pen is built on): bright condensed
+    // showpieces degrade to glimpse/seen tier instead of vanishing, while a
+    // faint low-SB galaxy has no margin, gets no relief, and still dies —
+    // that part is real. Relief is capped below 1 so moonlight always costs
+    // something.
+    float mb = moon_brightening(s);
+    if (mb > 0) {
+        float margin = (lim_ext - 1.6f) - adj_mag; // photon budget to spare
+        float resist = margin * 0.25f;
+        if (resist > 0.75f) resist = 0.75f;
+        if (resist > 0) vis += mb * resist;
+    }
+
     // An object that subtends only a few arcminutes at the eye is a fuzzy
     // star no matter how high its surface brightness: you can see it, you
     // cannot HOLD it. Caps the attainable view quality until magnification
