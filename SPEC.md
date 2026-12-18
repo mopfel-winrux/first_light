@@ -333,6 +333,89 @@ first split under 1.5", comet logged, ISS + meteor same night, full lunar-phase 
 terminator logs, first light with each scope, etc. All derivable from the CSV ledger.
 (Also fixed: stale shop copy claiming membership "arrives with the next update".)
 
+## 14. Full-game update (agreed 2026-12-18)
+
+Source: `docs/DESIGN_REVIEW-2026-12.md` (playtest + economy audit + design critique +
+market research). All tiers approved for implementation. Identity ruling: First Light is a
+**knowledge-collection sim with calendar scarcity**, marketed as a sim; "roguelike" survives
+only as Marathon Mode (14.C1). Standing rules unchanged: deterministic nightly randomness via
+`fl_hash2(night, world_seed ^ CONST)`, old saves load cleanly (new keys default; derive from
+the CSV ledger wherever possible), accuracy contract is non-negotiable.
+
+### Tier A — the game
+
+- **A1 Observing minigame (replaces the detail quiz).** Details emerge *in the eyepiece over
+  dwell time* (staggered deterministically; averted vision helps near threshold, matching
+  dark-adaption reality). Player clicks a detail they can actually see to note it; each real
+  detail noted raises the log's quality multiplier, a click on empty sky adds a bogus note and
+  a penalty. Same multiplier range as the old quiz (0.6–2.0) so the economy and the CSV
+  `quality` column are unchanged. Logging stays legal once the dwell fills; spotting is the
+  optional skill layer. The multiple-choice quiz is removed.
+- **A2 Sketching + journal-as-notebook.** Optional sketch overlay during dwell (freehand
+  strokes inside the eyepiece circle, mouse-drawn, stored as stroke files next to the save;
+  PNG export). Sketch on a log = ×1.15 quality (caps with A1 at 2.0). Journal detail pane
+  shows the sketch; journal walls show empty frames for unlogged objects (museum style).
+- **A3 Visibility & economy rebalance.** Detection ≠ a full log: RP scales with view quality
+  tier (glimpsed / seen / held steady), so naked-eye "detections" of 161/220 DSOs stop paying
+  telescope rates. Target loggable-at-full-value curve (Bortle 4 home): naked eye ≈ 40,
+  binos ≈ 90, 60mm ≈ 130, 150mm ≈ 180, 250mm ≈ 205, club 24″ = everything + exclusives.
+  Club exclusives: lunar catalog extended past the 120 mm cap (rilles/craterlets to 300 mm:
+  Plato craterlets, Clavius chain, Rima Hadley, Vallis Alpes rille...), resolved-globular-core
+  detail bonus at 300 mm+, small planetaries for the 16″. Shop: prices retuned so each tier
+  lands after ~15–25 good nights of that stage's income (verified by a probe that replays the
+  model over dso.csv); missing SPEC items added (observing chair +0.2 lim mag, dew heater
+  flag, #21 orange filter as a real filter entry); `drift_multiplier`, `seeing_strength`,
+  `rp_multiplier` config keys wired; settings.cfg header no longer promises F5 in the game.
+- **A4 Ledger overflow fix.** Streak/bonus awards stop consuming dedup ids; ledger capacity
+  raised and `logged_add` failure made loud + safe (no re-award loops). Regression test in
+  test_journal.
+- **A5 Pause.** SPACE pauses time in session (chart and eyepiece; dwell pauses too; HUD shows
+  PAUSED). The night budget still only drains while running.
+
+### Tier B — the soul
+
+- **B1 Inherited logbook.** New saves start with a mentor's logbook: their 60 mm, their
+  half-finished Messier list (~20 entries pre-inked with dated notes), and finishing their
+  list is woven into the Messier 110 ceremony. Pure text, ~50 strings.
+- **B2 Club people.** 3–5 named members with one-line personalities: corkboard notes on the
+  calendar, a name on the booking bump, outreach night, a loaner favor. No portraits.
+- **B3 Audio pass.** Seasonal/site ambience (summer crickets, winter quiet, dark-site wind —
+  wind intensity tracks seeing), focuser clicks, pencil scratch on log, differentiated
+  stingers (first-time / best-view / routine / trace / purchase / certificate / first light),
+  generated ambient music for menu and the M110 ceremony. `music_volume` config key.
+- **B4 Guaranteed first wow + first-light moments.** First Steps routes night one to the Moon
+  terminator or a bright planet when available, with a designed beat (settle animation,
+  ambience duck, one line). First log with each newly bought scope gets a FIRST LIGHT banner
+  + stinger.
+- **B5 Moon relief render.** Terminator drama: directional crater shading (sun-side rims,
+  elongated shadows scaled by terminator proximity), maria texture, rays near full. The Moon
+  stops looking like a diagram.
+- **B6 Incident deck.** Deterministic per-night texture events (~1 in 3 nights, hash-rolled):
+  dew creeping in (countered by dew heater), battery sag on motorized mounts, car headlights
+  (temporary limiting-mag hit; teaches red-light discipline), satellite crossing the field,
+  wildlife noise. No fail states — anecdotes with small mechanical teeth.
+
+### Tier C — the long tail
+
+- **C1 Marathon Mode.** The real Messier Marathon as a selectable score-attack run from the
+  menu: a March new-moon night, all 110 objects, dusk-order sequencing pressure, one attempt,
+  final score card. Reuses the session engine wholesale.
+- **C2 Renewable moonlit + comet storylines.** Libration-ish feature rotation, GRS transits &
+  Galilean events as calendar badges, named comets with multi-week apparition arcs.
+- **C3 Collection chains.** Caldwell and Herschel 400-lite walls + programs after Messier.
+- **C4 Dawn summary glow-up.** Best catch, sketch thumbnail, plan %, lifetime nights, and a
+  tomorrow hook ("Jupiter at opposition in 3 nights; M101 well-placed and unlogged").
+- **C5 QoL sweep.** Purchase + end-night confirmations, journal/settings reachable
+  mid-session, trace from the calendar on clouded nights, GoTo slews to planets/Moon/
+  doubles/comets, stats screen from the ledger, fullscreen toggle, HUD readable in twilight,
+  daylight HUD values clamped, raw CSV no longer rendered in the journal.
+- **C6 Streak → nights under the stars.** The consecutive-night decay bonus is removed;
+  lifetime nights (already the ceremony's best line) is the surfaced counter.
+- **C7 "Just Observe" mode.** The sandbox dressed as a menu option: free planetarium, no
+  economy. Demo hook.
+- **C8 Demo build.** Build flag: one fixed new-moon week with a shower, gear capped at
+  binos + 60 mm, journal visible with locked pages.
+
 ## Open design questions (to discuss)
 
 - **Early progression shape**: current plan starts with a simple kit (60mm + two
