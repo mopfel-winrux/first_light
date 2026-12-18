@@ -21,6 +21,8 @@ jobs:
         run: zig build test-journal
       - name: Linux build
         run: zig build
+      - name: Linux demo build
+        run: zig build -Ddemo=true
       - name: Windows cross-build
         run: zig build -Dtarget=x86_64-windows-gnu
 

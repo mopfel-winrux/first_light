@@ -53,8 +53,16 @@ pub fn build(b: *std.Build) void {
     };
     const cflags_sandbox = cflags ++ [_][]const u8{"-DSTARGAZER_SANDBOX"};
 
-    const exe = addApp(b, "first-light", &game_sources, &raylib_sources, &cflags, &cflags_x11, target, optimize, os, sysroot);
-    const sandbox = addApp(b, "first-light-sandbox", &game_sources, &raylib_sources, &cflags_sandbox, &cflags_x11, target, optimize, os, sysroot);
+    // `zig build -Ddemo=true`: the Steam demo (SPEC 14 C8) — one fixed week
+    // (the 2026 Perseids new-moon window), a capped shop, demo-named exes.
+    const demo = b.option(bool, "demo", "Build the Steam demo (one fixed week, capped shop)") orelse false;
+    const cflags_demo = cflags ++ [_][]const u8{"-DSTARGAZER_DEMO"};
+    const cflags_sandbox_demo = cflags_sandbox ++ [_][]const u8{"-DSTARGAZER_DEMO"};
+    const game_flags: []const []const u8 = if (demo) &cflags_demo else &cflags;
+    const sandbox_flags: []const []const u8 = if (demo) &cflags_sandbox_demo else &cflags_sandbox;
+
+    const exe = addApp(b, if (demo) "first-light-demo" else "first-light", &game_sources, &raylib_sources, game_flags, &cflags_x11, target, optimize, os, sysroot);
+    const sandbox = addApp(b, if (demo) "first-light-sandbox-demo" else "first-light-sandbox", &game_sources, &raylib_sources, sandbox_flags, &cflags_x11, target, optimize, os, sysroot);
 
     // Everything installs into one shippable folder: zig-out/stargazer/
     // (native and cross-built exes coexist there next to data/ and settings.cfg).

@@ -82,6 +82,28 @@ static const ShopItem SHOP[] = {
 
 static const char *MOUNT_NAMES[] = { "alt-az (manual)", "EQ (manual)", "EQ + motor drive", "EQ + GoTo" };
 
+#ifdef STARGAZER_DEMO
+// The demo (SPEC 14 C8) is one real week: 2026-08-08 .. 08-14. The Perseids
+// peak (8/12-13) lands on the Aug 12 new moon (illumination runs 20% -> 0%
+// -> 6% across the week). Saves stay format-compatible with the full game;
+// only the calendar window and the shop are narrowed.
+#define DEMO_END_LINE "the sky goes on. the full game follows it."
+static long demo_first_night(void) {
+    static long first = 0;
+    if (!first) first = (long)astro_jd_from_civil(2026, 8, 8, 12, 0, 0);
+    return first;
+}
+#define DEMO_LAST_NIGHT (demo_first_night() + 6)
+// Just enough of the gear ladder to taste it: the 7x50s, the 60mm (which
+// bundles the 25/10mm Plossls), and the 32mm Plossl. Every other row stays
+// visible — the ladder is the pitch — tagged "full game".
+static bool demo_item_allowed(const ShopItem *it) {
+    return (it->kind == IT_SCOPE &&
+            (it->index == 0 || it->index == SCOPE_IDX_BINO_7X50)) ||
+           (it->kind == IT_EP && it->index == 0);
+}
+#endif
+
 static bool item_owned(const Save *sv, const ShopItem *it) {
     switch (it->kind) {
         case IT_SCOPE:  return (sv->owned_scopes >> it->index) & 1u;
@@ -635,6 +657,9 @@ int game_run(Config *cfg, Catalog *cat) {
     Save sv;
     double now = cfg->start_jd > 0 ? cfg->start_jd
                                    : astro_jd_from_unix((double)time(NULL));
+#ifdef STARGAZER_DEMO
+    now = demo_first_night() + 0.5; // every demo save begins on the first night
+#endif
     // three save slots; a legacy single save becomes slot 1
     if (FileExists("save.txt") && !FileExists("save1.txt")) {
         rename("save.txt", "save1.txt");
@@ -646,6 +671,9 @@ int game_run(Config *cfg, Catalog *cat) {
     snprintf(obs_path, sizeof obs_path, "observations%d.csv", slot);
     bool have_save = save_load(&sv, save_path);
     if (!have_save) save_defaults(&sv, now);
+#ifdef STARGAZER_DEMO
+    if (sv.today < demo_first_night()) sv.today = demo_first_night();
+#endif
 
     // pristine site defaults from settings.cfg — per-save overrides must
     // never leak back into the global file via config_save
@@ -785,6 +813,9 @@ int game_run(Config *cfg, Catalog *cat) {
     if (autosession) screen = SCR_CALENDAR;
     if (getenv("STARGAZER_CALENDAR")) screen = SCR_CALENDAR; // stay for shots
     if (getenv("STARGAZER_MENU_SHOT")) screen = SCR_MENU;
+#ifdef STARGAZER_DEMO
+    if (getenv("STARGAZER_SHOP")) screen = SCR_SHOP; // demo shot rig
+#endif
     if (getenv("STARGAZER_JUSTOBS")) { // smoke hook: straight into C7
         Config jo = *cfg;
         jo.latitude = def_lat;
@@ -961,6 +992,10 @@ int game_run(Config *cfg, Catalog *cat) {
                         snprintf(save_path, sizeof save_path, "save%d.txt", sl);
                         snprintf(obs_path, sizeof obs_path, "observations%d.csv", sl);
                         save_load(&sv, save_path);
+#ifdef STARGAZER_DEMO
+                        if (sv.today < demo_first_night())
+                            sv.today = demo_first_night();
+#endif
                         activate_save(cfg, cat, &sv, &journal, con_learned,
                                       &scope_i, &ep_i, &gear, &mnt, &eps, obs_path);
                         progs_reset(&progs);
@@ -987,13 +1022,16 @@ int game_run(Config *cfg, Catalog *cat) {
                 by3 += 54;
             }
             by3 += 8;
-            // Messier Marathon (SPEC 14 C1): one night, no save touched
+#ifndef STARGAZER_DEMO
+            // Messier Marathon (SPEC 14 C1): one night, no save touched.
+            // Hidden in the demo — the marathon would be the whole game.
             if (ui_button((Rectangle){ bx2, by3, bw, 40 },
                           "MESSIER MARATHON - one night, all 110")) {
                 marathon_reset(&mar);
                 screen = SCR_MAR_BRIEF;
             }
             by3 += 48;
+#endif
             // Just Observe (SPEC 14 C7): the sandbox dressed as a menu
             // option — tonight's real sky over the home site, no economy.
             bool do_justobs =
@@ -1010,6 +1048,12 @@ int game_run(Config *cfg, Catalog *cat) {
             DrawText(GAME_VERSION,
                      GetScreenWidth() - MeasureText(GAME_VERSION, 10) - 12,
                      GetScreenHeight() - 24, 10, (Color){ 130, 140, 160, 200 });
+#ifdef STARGAZER_DEMO
+            DrawText("DEMO",
+                     GetScreenWidth() - MeasureText(GAME_VERSION, 10) - 12
+                         - MeasureText("DEMO", 10) - 10,
+                     GetScreenHeight() - 24, 10, (Color){ 235, 210, 140, 255 });
+#endif
             EndDrawing();
             if (do_justobs) {
                 // pristine settings site, the real clock (a planetarium is
@@ -1337,6 +1381,14 @@ int game_run(Config *cfg, Catalog *cat) {
                 if (skip_confirm) skip_confirm = false;
                 else do_quit = true;
             }
+#ifdef STARGAZER_DEMO
+            // the calendar holds inside the demo week; past it, the end card
+            bool demo_over = sv.today > DEMO_LAST_NIGHT;
+            int demo_max_sel = (int)(DEMO_LAST_NIGHT - sv.today);
+            if (demo_max_sel < 0) demo_max_sel = 0;
+            if (sel > demo_max_sel) { sel = demo_max_sel; skip_confirm = false; }
+            if (demo_over) do_observe = false;
+#endif
 
             // ---------- draw ----------
             BeginDrawing();
@@ -1431,8 +1483,15 @@ int game_run(Config *cfg, Catalog *cat) {
                 long day = sv.today + i;
                 int cx = 24 + (i % 7) * cw, cy = 76 + (i / 7) * ch;
                 bool is_sel = i == sel;
+#ifdef STARGAZER_DEMO
+                bool demo_locked = day > DEMO_LAST_NIGHT;
+#endif
                 Rectangle cell = { (float)cx, (float)cy, (float)(cw - 6), (float)(ch - 6) };
-                if (CheckCollisionPointRec(GetMousePosition(), cell)) {
+                if (CheckCollisionPointRec(GetMousePosition(), cell)
+#ifdef STARGAZER_DEMO
+                    && !demo_locked
+#endif
+                ) {
                     DrawRectangleRec(cell, (Color){ 26, 30, 40, 255 });
                     if (IsMouseButtonReleased(MOUSE_BUTTON_LEFT)) {
                         sel = i;
@@ -1444,6 +1503,19 @@ int game_run(Config *cfg, Catalog *cat) {
                                           : (Color){ 60, 66, 80, 255 });
                 int yy, mm, dd;
                 astro_jd_to_civil(day + 0.17, &yy, &mm, &dd, &hh, &mi, &ss);
+#ifdef STARGAZER_DEMO
+                if (demo_locked) { // beyond the demo week: visible, not playable
+                    DrawText(TextFormat("%d/%d", mm, dd), cx + 8, cy + 6, 12,
+                             (Color){ 70, 76, 90, 255 });
+                    double dfrac;
+                    bool dwax;
+                    astro_moon_phase(day + 0.35, &dfrac, &dwax);
+                    moon_glyph(cx + cw - 26, cy + 16, 8, dfrac, dwax);
+                    DrawText("full game", cx + 8, cy + 34, 10,
+                             (Color){ 120, 108, 82, 255 });
+                    continue;
+                }
+#endif
                 DrawText(TextFormat("%d/%d", mm, dd), cx + 8, cy + 6, 12,
                          i == 0 ? RAYWHITE : (Color){ 150, 158, 175, 255 });
                 double frac;
@@ -1565,6 +1637,9 @@ int game_run(Config *cfg, Catalog *cat) {
                      px + 12, 234, 10, (Color){ 140, 148, 165, 255 });
 
             // panel buttons
+#ifdef STARGAZER_DEMO
+            if (!demo_over)
+#endif
             if (ui_button((Rectangle){ (float)(px + 12), 262, 242, 30 },
                           sel == 0 ? (sv.club_booked_night == sv.today
                                           ? "Observe tonight (club)"
@@ -1581,6 +1656,13 @@ int game_run(Config *cfg, Catalog *cat) {
                                                   : ARR[a]))
                         arrive_opt = a;
             }
+#ifdef STARGAZER_DEMO
+            // membership can't be bought in the demo, but a full-game save
+            // might carry it over — its venues wait for the full game
+            if (ACC_HAS(sv.owned_acc, ACC_MEMBERSHIP))
+                DrawText("club nights & dark-site trips: full game",
+                         px + 12, 397, 10, (Color){ 120, 108, 82, 255 });
+#else
             if (ACC_HAS(sv.owned_acc, ACC_MEMBERSHIP)) { // member: alternate venues
                 bool ds_ok = rp_avail >= cfg->darksite_cost_rp;
                 if (ui_button((Rectangle){ (float)(px + 12), 388, 116, 28 },
@@ -1646,6 +1728,7 @@ int game_run(Config *cfg, Catalog *cat) {
                     }
                 }
             }
+#endif
             if (ui_button((Rectangle){ (float)(px + 12), 320, 116, 30 }, "Shop"))
                 do_shop = true;
             bool do_journal = ui_button((Rectangle){ (float)(px + 138), 320, 116, 30 }, "Journal");
@@ -1705,6 +1788,31 @@ int game_run(Config *cfg, Catalog *cat) {
                               "Cancel"))
                     skip_confirm = false;
             }
+#ifdef STARGAZER_DEMO
+            DrawText("DEMO WEEK - Aug 8-14, 2026", 24, GetScreenHeight() - 20,
+                     10, (Color){ 235, 210, 140, 180 });
+            if (demo_over) { // past the last night: the card stays
+                int cwd = 560, chd = 170;
+                int ex = (GetScreenWidth() - cwd) / 2;
+                int ey = (GetScreenHeight() - chd) / 2 - 50;
+                DrawRectangle(0, 0, GetScreenWidth(), GetScreenHeight(),
+                              (Color){ 8, 10, 16, 150 });
+                DrawRectangle(ex, ey, cwd, chd, (Color){ 14, 16, 24, 250 });
+                DrawRectangleLines(ex, ey, cwd, chd, (Color){ 120, 140, 180, 255 });
+                int emx = ex + cwd / 2;
+                const char *e1 = "the demo week is over";
+                const char *e2 = DEMO_END_LINE;
+                const char *e3 = "wishlist First Light for the rest of the year";
+                const char *e4 = "(reset a slot from the main menu to replay the week)";
+                DrawText(e1, emx - MeasureText(e1, 12) / 2, ey + 26, 12,
+                         (Color){ 150, 158, 175, 255 });
+                DrawText(e2, emx - MeasureText(e2, 16) / 2, ey + 56, 16, RAYWHITE);
+                DrawText(e3, emx - MeasureText(e3, 12) / 2, ey + 92, 12,
+                         (Color){ 235, 210, 140, 255 });
+                DrawText(e4, emx - MeasureText(e4, 10) / 2, ey + 124, 10,
+                         (Color){ 130, 140, 160, 255 });
+            }
+#endif
             EndDrawing();
 
             // ---------- act ----------
@@ -3302,19 +3410,36 @@ int game_run(Config *cfg, Catalog *cat) {
                 Color c = owned ? (Color){ 110, 170, 110, 255 }
                         : rp_avail >= it->price ? RAYWHITE : (Color){ 110, 116, 130, 255 };
                 Rectangle row = { 20, (float)(94 + i * 28), (float)GetScreenWidth() - 340, 25 };
+#ifdef STARGAZER_DEMO
+                bool in_demo = demo_item_allowed(it);
+                if (!in_demo && !owned) c = (Color){ 80, 86, 100, 255 };
+                if (ui_row(row, item_name(it),
+                           owned ? "owned"
+                                 : in_demo ? TextFormat("%ld RP", it->price)
+                                           : "full game",
+                           vis[i] == shop_sel, c))
+                    shop_sel = vis[i];
+#else
                 if (ui_row(row, item_name(it),
                            owned ? "owned" : TextFormat("%ld RP", it->price),
                            vis[i] == shop_sel, c))
                     shop_sel = vis[i];
+#endif
                 DrawText(it->note, (int)row.x + (int)row.width + 12,
                          (int)row.y + 8, 10, (Color){ 130, 138, 155, 255 });
             }
             const ShopItem *cur = &SHOP[shop_sel];
             bool prereq_ok = cur->kind != IT_MOUNT || sv.mount_level >= cur->index - 1;
             bool can_buy = !item_owned(&sv, cur) && rp_avail >= cur->price && prereq_ok;
+#ifdef STARGAZER_DEMO
+            if (!demo_item_allowed(cur)) can_buy = false;
+#endif
             float by = (float)GetScreenHeight() - 48;
             if (ui_button((Rectangle){ 24, by, 220, 36 },
                           item_owned(&sv, cur) ? "Already owned"
+#ifdef STARGAZER_DEMO
+                          : !demo_item_allowed(cur) ? "In the full game"
+#endif
                           : !prereq_ok ? "Needs the previous mount tier"
                           : rp_avail < cur->price ? "Not enough RP"
                           : TextFormat("Buy - %ld RP", cur->price)))
@@ -3736,6 +3861,10 @@ int game_run(Config *cfg, Catalog *cat) {
 
             if (ui_button((Rectangle){ 24, (float)GetScreenHeight() - 48, 140, 36 }, "Back"))
                 back = true;
+#ifdef STARGAZER_DEMO
+            DrawText("DEMO WEEK - the walls fill in over years, not days",
+                     180, GetScreenHeight() - 36, 10, (Color){ 235, 210, 140, 180 });
+#endif
             EndDrawing();
             if (back) screen = SCR_CALENDAR;
         }
