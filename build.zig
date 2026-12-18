@@ -4,6 +4,9 @@ pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
     const os = target.result.os.tag;
+    // std.Build lost its sysroot field in zig 0.17.x dev; take the macOS SDK
+    // path for cross builds as an ordinary option instead (-Dsysroot=...).
+    const sysroot = b.option([]const u8, "sysroot", "macOS SDK path for cross builds");
 
     const cflags = [_][]const u8{
         "-std=gnu11",
@@ -43,11 +46,12 @@ pub fn build(b: *std.Build) void {
         "src/events.c",
         "src/audio.c",
         "src/programs.c",
+        "src/sketch.c",
     };
     const cflags_sandbox = cflags ++ [_][]const u8{"-DSTARGAZER_SANDBOX"};
 
-    const exe = addApp(b, "first-light", &game_sources, &raylib_sources, &cflags, &cflags_x11, target, optimize, os);
-    const sandbox = addApp(b, "first-light-sandbox", &game_sources, &raylib_sources, &cflags_sandbox, &cflags_x11, target, optimize, os);
+    const exe = addApp(b, "first-light", &game_sources, &raylib_sources, &cflags, &cflags_x11, target, optimize, os, sysroot);
+    const sandbox = addApp(b, "first-light-sandbox", &game_sources, &raylib_sources, &cflags_sandbox, &cflags_x11, target, optimize, os, sysroot);
 
     // Everything installs into one shippable folder: zig-out/stargazer/
     // (native and cross-built exes coexist there next to data/ and settings.cfg).
@@ -117,6 +121,7 @@ fn addApp(
     target: std.Build.ResolvedTarget,
     optimize: std.builtin.OptimizeMode,
     os: std.Target.Os.Tag,
+    sysroot: ?[]const u8,
 ) *std.Build.Step.Compile {
     const mod = b.createModule(.{
         .target = target,
@@ -150,7 +155,7 @@ fn addApp(
                 .flags = plat_flags,
                 .language = .objective_c,
             });
-            if (b.sysroot) |sr| {
+            if (sysroot) |sr| {
                 // cross-arch macOS builds need the SDK spelled out
                 mod.addFrameworkPath(.{ .cwd_relative = b.fmt("{s}/System/Library/Frameworks", .{sr}) });
                 mod.addLibraryPath(.{ .cwd_relative = b.fmt("{s}/usr/lib", .{sr}) });

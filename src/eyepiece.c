@@ -83,8 +83,28 @@ void eyepiece_init(EyepieceState *e) {
     e->focus_sharp = 0.5f; // first light is sharp; swaps require refocusing
     e->wobble_t = 0;
     e->stinger_t = 0;
-    e->quiz_open = false;
-    e->quiz_dso = NULL;
+    e->det_dso = NULL;
+    e->det_n = 0;
+    e->det_bogus = 0;
+    e->sketch_open = false;
+    e->sketch_id[0] = 0;
+    sketch_clear(&e->sketch);
+    e->sk_cache_id[0] = 0;
+    e->sk_cache_night = 0;
+    e->sk_cache_have = -1;
+}
+
+// Does tonight's sketch file exist for id? Cached: the answer only changes
+// when the player saves one (Done resets the cache) or the target/night moves.
+static bool ep_sketch_tonight(EyepieceState *e, const char *id, long night) {
+    if (strcmp(e->sk_cache_id, id) || e->sk_cache_night != night)
+        e->sk_cache_have = -1;
+    if (e->sk_cache_have < 0) {
+        snprintf(e->sk_cache_id, sizeof e->sk_cache_id, "%s", id);
+        e->sk_cache_night = night;
+        e->sk_cache_have = sketch_exists(id, night) ? 1 : 0;
+    }
+    return e->sk_cache_have == 1;
 }
 
 void eyepiece_on_swap(EyepieceState *e, unsigned seed) {
@@ -181,17 +201,55 @@ static float averted_gain(float gd_px, float Rpx, float afov_deg, float peak) {
     return g;
 }
 
-// The Moon with its surface: maria, craters with terminator shadows,
-// mountains, rilles, ray systems. e/n are screen dirs of lunar east/north.
-// Returns nothing; logging candidacy is handled by the caller per feature.
+// Filled ellipse elongated along dir: a triangle fan (raylib's DrawEllipse
+// can't rotate). Used for the long cast shadows near the terminator.
+static void ep_fill_ellipse_dir(Vector2 c, Vector2 dir, float a, float b,
+                                Color col) {
+    Vector2 w = { -dir.y, dir.x };
+    Vector2 fan[18];
+    fan[0] = c;
+    for (int i = 0; i <= 16; i++) {
+        float t = i * 6.2832f / 16.0f;
+        float ca = cosf(t) * a, sb = sinf(t) * b;
+        fan[i + 1] = (Vector2){ c.x + dir.x * ca + w.x * sb,
+                                c.y + dir.y * ca + w.y * sb };
+    }
+    rlDrawRenderBatchActive();
+    rlDisableBackfaceCulling(); // winding depends on dir; draw both faces
+    DrawTriangleFan(fan, 18, col);
+    rlDrawRenderBatchActive();
+    rlEnableBackfaceCulling();
+}
+
+// The Moon with its surface, SPEC 14 B5: maria with hash-noise texture,
+// directional crater shading at the terminator (sunward rim arcs, elongated
+// cast shadows), mountain shadow spikes, ray systems near full. e/n are
+// screen dirs of lunar east/north; sundir points toward the bright limb.
+// All noise is deterministic (fl_frand streams seeded from feature names).
 static void ep_draw_moon_surface(Vector2 c, float R, Vector2 e, Vector2 n,
-                                 double subsolar_lon, float illum) {
+                                 double subsolar_lon, float illum,
+                                 Vector2 sundir) {
+    float ss = (float)(subsolar_lon * 0.0174533);
     int nf;
     const LunarFeature *lf = solarsys_features(&nf);
+
+    // soft shading band along the terminator: the whole strip reads dimmer,
+    // so the relief that pops there has something to pop against
+    if (illum < 0.985f) {
+        Vector2 u = sundir, w = { -u.y, u.x };
+        float s = -(2.0f * illum - 1.0f); // terminator semi-axis (signed)
+        for (int i = 0; i <= 10; i++) {
+            float t = (-78.0f + 156.0f * i / 10.0f) * 0.0174533f;
+            Vector2 tp = { c.x + R * (s * cosf(t) * u.x + sinf(t) * w.x),
+                           c.y + R * (s * cosf(t) * u.y + sinf(t) * w.y) };
+            draw_glow(tp, R * 0.20f, R * 0.20f, (Color){ 12, 12, 14, 60 });
+        }
+    }
+
     for (int i = 0; i < nf; i++) {
         float la = lf[i].lat * 0.0174533f, lo = lf[i].lon * 0.0174533f;
         if (cosf(la) * cosf(lo) < 0.05f) continue; // far side / on the limb
-        float ang = acosf(cosf(la) * cosf(lo - (float)(subsolar_lon * 0.0174533)));
+        float ang = acosf(cosf(la) * cosf(lo - ss));
         bool lit = ang < 1.53f; // ~88 deg
         if (!lit) continue;
         float fx = sinf(lo) * cosf(la), fy = sinf(la);
@@ -202,58 +260,151 @@ static void ep_draw_moon_surface(Vector2 c, float R, Vector2 e, Vector2 n,
         float from_c = sqrtf((fp.x - c.x) * (fp.x - c.x) + (fp.y - c.y) * (fp.y - c.y));
         float max_r = R - from_c - 1;
         bool at_term = fabsf(ang - 1.5708f) < 0.31f; // within ~18 deg
+        // 0 at the window's edge -> 1 right on the terminator
+        float term_t = at_term ? 1.0f - fabsf(ang - 1.5708f) / 0.31f : 0.0f;
+        unsigned fseed = hashstr(lf[i].name);
+
+        // local screen direction toward the sun: project a point nudged
+        // along the surface toward the subsolar point and subtract
+        Vector2 sdir = sundir;
+        {
+            float dl = lo - ss; // wrap to [-pi, pi]
+            while (dl > 3.14159f) dl -= 6.2832f;
+            while (dl < -3.14159f) dl += 6.2832f;
+            float lo2 = lo - (dl > 0 ? 0.15f : -0.15f);
+            float la2 = la * 0.94f;
+            float gx = sinf(lo2) * cosf(la2), gy = sinf(la2);
+            Vector2 sp = { c.x + (e.x * gx + n.x * gy) * R,
+                           c.y + (e.y * gx + n.y * gy) * R };
+            float dx = sp.x - fp.x, dy = sp.y - fp.y;
+            float dlen = sqrtf(dx * dx + dy * dy);
+            if (dlen > 0.5f) { sdir.x = dx / dlen; sdir.y = dy / dlen; }
+        }
+        Vector2 adir = { -sdir.x, -sdir.y }; // away from the sun
+
         switch (lf[i].type) {
             case LF_MARE: {
                 float mr = rpx * 0.85f;
                 if (mr > max_r) mr = max_r;
-                if (mr > 2)
-                    DrawCircleV(fp, mr, (Color){ 108, 108, 104, 95 });
+                if (mr <= 2) break;
+                DrawCircleV(fp, mr, (Color){ 104, 104, 100, 105 });
+                // basalt mottling: deterministic blotches, a shade apart
+                unsigned ms = fseed;
+                for (int k = 0; k < 14; k++) {
+                    float aa = fl_frand(&ms) * 6.2832f;
+                    float rr = sqrtf(fl_frand(&ms)) * mr * 0.78f;
+                    float br = mr * (0.14f + fl_frand(&ms) * 0.16f);
+                    Vector2 bp = { fp.x + cosf(aa) * rr, fp.y + sinf(aa) * rr };
+                    bool darker = (fl_frand(&ms) < 0.6f);
+                    draw_glow(bp, br, br * (0.7f + fl_frand(&ms) * 0.5f),
+                              darker ? (Color){ 86, 86, 84, 26 }
+                                     : (Color){ 150, 150, 144, 18 });
+                }
                 break;
             }
             case LF_CRATER:
                 if (rpx < 1.2f || rpx > max_r) break;
                 if (at_term) {
-                    DrawCircleV(fp, rpx, (Color){ 208, 205, 194, 255 });
-                    // shadow filling the floor from the anti-sun side
-                    float sa = atan2f(-(e.y), -(e.x)) * 57.2958f;
-                    if (subsolar_lon < 0) sa += 180.0f;
-                    DrawCircleSector(fp, rpx * 0.86f, sa - 90, sa + 90, 12,
-                                     (Color){ 42, 40, 38, 210 });
-                    DrawCircleLines((int)fp.x, (int)fp.y, rpx, (Color){ 120, 118, 112, 255 });
+                    // sunlit floor, slightly brighter toward the sun side
+                    DrawCircleV(fp, rpx, (Color){ 204, 201, 190, 255 });
+                    // elongated cast shadow stretching away from the sun;
+                    // longer the closer the terminator (low sun = long shadow)
+                    float shlen = rpx * (0.75f + 1.9f * term_t);
+                    if (shlen > max_r) shlen = max_r;
+                    Vector2 shc = { fp.x + adir.x * shlen * 0.45f,
+                                    fp.y + adir.y * shlen * 0.45f };
+                    ep_fill_ellipse_dir(shc, adir, shlen * 0.62f,
+                                        rpx * (0.78f - 0.18f * term_t),
+                                        (Color){ 34, 32, 30, 225 });
+                    // bright rim arc catching the sun
+                    float sa = atan2f(sdir.y, sdir.x) * 57.2958f;
+                    DrawRing(fp, rpx * 0.82f, rpx * 1.06f, sa - 78, sa + 78,
+                             18, (Color){ 246, 243, 232,
+                                          (unsigned char)(150 + 100 * term_t) });
+                    // far rim just peeking over its own shadow
+                    DrawRing(fp, rpx * 0.92f, rpx * 1.04f, sa + 150, sa + 210,
+                             10, (Color){ 180, 176, 166, 120 });
                 } else {
-                    DrawCircleLines((int)fp.x, (int)fp.y, rpx, (Color){ 155, 152, 144, 160 });
+                    // high sun: flat, washed-out ring (full-moon craters hide)
+                    DrawCircleLines((int)fp.x, (int)fp.y, rpx,
+                                    (Color){ 152, 149, 141, 150 });
+                    DrawRing(fp, rpx * 0.84f, rpx, atan2f(sdir.y, sdir.x) * 57.2958f - 70,
+                             atan2f(sdir.y, sdir.x) * 57.2958f + 70, 12,
+                             (Color){ 196, 193, 183, 70 });
                 }
                 break;
             case LF_MTN: {
                 if (rpx < 2) break;
-                unsigned sd = 77;
+                unsigned sd = fseed ^ 0x6d6du;
                 for (int k = 0; k < 6; k++) {
                     float t = (k - 2.5f) / 2.5f;
                     Vector2 pk = { fp.x + n.x * t * rpx + e.x * t * t * rpx * 0.3f,
                                    fp.y + n.y * t * rpx + e.y * t * t * rpx * 0.3f };
-                    sd = sd * 1664525u + 1013904223u;
-                    float pr2 = 1.0f + (sd >> 8 & 0xFF) / 255.0f * 1.5f;
-                    DrawCircleV(pk, pr2, at_term ? (Color){ 245, 243, 235, 255 }
+                    float pr2 = 1.0f + fl_frand(&sd) * 1.5f;
+                    DrawCircleV(pk, pr2, at_term ? (Color){ 248, 246, 238, 255 }
                                                  : (Color){ 180, 178, 170, 170 });
-                    if (at_term)
-                        DrawCircleV((Vector2){ pk.x - e.x * 2.5f, pk.y - e.y * 2.5f },
-                                    pr2, (Color){ 45, 43, 40, 170 });
+                    if (at_term) {
+                        // shadow spike: a thin dark triangle cast anti-sunward
+                        float sl = pr2 * (2.5f + 7.0f * term_t * (0.6f + 0.4f * fl_frand(&sd)));
+                        Vector2 tip = { pk.x + adir.x * sl, pk.y + adir.y * sl };
+                        Vector2 pw = { -adir.y * pr2 * 0.9f, adir.x * pr2 * 0.9f };
+                        DrawTriangle((Vector2){ pk.x + pw.x, pk.y + pw.y },
+                                     (Vector2){ pk.x - pw.x, pk.y - pw.y }, tip,
+                                     (Color){ 36, 34, 32, 205 });
+                        DrawTriangle((Vector2){ pk.x - pw.x, pk.y - pw.y },
+                                     (Vector2){ pk.x + pw.x, pk.y + pw.y }, tip,
+                                     (Color){ 36, 34, 32, 205 });
+                    }
                 }
                 break;
             }
             case LF_RILLE:
                 if (rpx < 3 || !at_term) break;
-                DrawLineEx((Vector2){ fp.x - e.x * rpx, fp.y - e.y * rpx },
-                           (Vector2){ fp.x + e.x * rpx, fp.y + e.y * rpx },
-                           1.5f, (Color){ 60, 58, 55, 200 });
+                // a winding shadowed channel, sun-side lip catching light
+                {
+                    unsigned rs2 = fseed ^ 0x72u;
+                    Vector2 prev = { fp.x - e.x * rpx, fp.y - e.y * rpx };
+                    for (int k = 1; k <= 6; k++) {
+                        float t = -1.0f + 2.0f * k / 6.0f;
+                        float wob = (fl_frand(&rs2) - 0.5f) * rpx * 0.3f;
+                        Vector2 pt = { fp.x + e.x * rpx * t + n.x * wob,
+                                       fp.y + e.y * rpx * t + n.y * wob };
+                        DrawLineEx(prev, pt, 1.5f + term_t,
+                                   (Color){ 48, 46, 43, 230 });
+                        DrawLineEx((Vector2){ prev.x + sdir.x, prev.y + sdir.y },
+                                   (Vector2){ pt.x + sdir.x, pt.y + sdir.y },
+                                   1.0f, (Color){ 225, 222, 212, 90 });
+                        prev = pt;
+                    }
+                }
                 break;
             case LF_RAY:
                 if (illum < 0.9f || rpx < 4) break;
-                for (int k = 0; k < 7; k++) {
-                    float a2 = k * 0.897f + 0.4f;
-                    Vector2 dir2 = { cosf(a2), sinf(a2) };
-                    DrawLineEx(fp, (Vector2){ fp.x + dir2.x * rpx, fp.y + dir2.y * rpx },
-                               1.2f, (Color){ 240, 240, 234, 42 });
+                {
+                    // bright ejecta rays fan out near full moon (Tycho/
+                    // Copernicus/Kepler); strength grows toward full
+                    float rayk = (illum - 0.9f) / 0.1f;
+                    unsigned rs = fseed ^ 0x5261u;
+                    int nray = 9 + (int)(fl_frand(&rs) * 4);
+                    DrawCircleV(fp, rpx * 0.22f, (Color){ 244, 244, 238, 170 });
+                    for (int k = 0; k < nray; k++) {
+                        float a2 = fl_frand(&rs) * 6.2832f;
+                        float len = rpx * (1.1f + fl_frand(&rs) * 1.7f);
+                        Vector2 dir2 = { cosf(a2), sinf(a2) };
+                        // stay inside the limb
+                        Vector2 end = { fp.x + dir2.x * len, fp.y + dir2.y * len };
+                        float ec = sqrtf((end.x - c.x) * (end.x - c.x) +
+                                         (end.y - c.y) * (end.y - c.y));
+                        if (ec > R - 2) len *= (R - 2) / (ec + 1e-3f) * 0.9f;
+                        Vector2 mid = { fp.x + dir2.x * len * 0.55f,
+                                        fp.y + dir2.y * len * 0.55f };
+                        unsigned char a1 = (unsigned char)(46 * rayk);
+                        DrawLineEx(fp, mid, 1.5f, (Color){ 242, 242, 236, a1 });
+                        DrawLineEx(mid, (Vector2){ fp.x + dir2.x * len,
+                                                   fp.y + dir2.y * len },
+                                   1.1f, (Color){ 242, 242, 236,
+                                                  (unsigned char)(a1 / 2) });
+                    }
                 }
                 break;
         }
@@ -262,68 +413,146 @@ static void ep_draw_moon_surface(Vector2 c, float R, Vector2 e, Vector2 n,
 
 
 
-// Assemble the detail-spotting quiz for a DSO: which claims about the view
-// are actually true with THIS gear under THIS sky? Uses the same conditions
-// the renderer uses, so every "real" detail is genuinely on screen.
-static int build_quiz(EyepieceState *e, const Dso *d, float ap_mm, float mag,
-                      float vis) {
-    const char *real[4];
-    int nreal = 0;
+// ---- the observing minigame (SPEC 14 A1): detail spotting in the field ----
+// Real details of the primary target emerge over dwell time at staggered,
+// deterministic moments (hash of object id + night); near its emergence a
+// detail is only perceivable under averted vision. The player clicks where
+// the detail actually sits to "note" it; each note raises the log quality,
+// a click on empty field adds a bogus note and a penalty.
+
+enum { // placement codes: where the renderer pins each detail
+    DT_CORE, DT_EDGE, DT_ELONG, DT_TINT, DT_RESOLVE,    // generic DSO
+    DT_LANE, DT_RINGHOLE, DT_LOBES, DT_COMPANION,       // showpieces
+    DT_WINGS, DT_TRAPEZIUM, DT_MOTTLE,
+    DT_DBL_SPLIT, DT_DBL_COLOR,                         // double stars
+    DT_LUN_FEATURE,                                     // lunar features
+    DT_JUP_BELTS, DT_JUP_MOONS, DT_SAT_RINGS,           // planets
+    DT_MARS_CAP, DT_PHASE,
+};
+
+// frame placement context (single-threaded immediate-mode, like the UI)
+static float det_cx, det_cy, det_Rpx;
+
+static void ep_det_add(EyepieceState *e, int tag, const char *label) {
+    if (e->det_n >= EP_MAX_DETAILS) return;
+    EpDetail *dt = &e->det[e->det_n++];
+    snprintf(dt->label, sizeof dt->label, "%s", label);
+    dt->tag = tag;
+    dt->pos = (Vector2){ 0, 0 };
+    dt->on_screen = false;
+    dt->perceivable = false;
+    dt->noted = false;
+}
+
+// The renderer pins a detail where it drew the feature this frame.
+static void ep_place_i(EyepieceState *e, int i, Vector2 pos) {
+    float dx = pos.x - det_cx, dy = pos.y - det_cy;
+    if (dx * dx + dy * dy < (det_Rpx - 4) * (det_Rpx - 4)) {
+        e->det[i].pos = pos;
+        e->det[i].on_screen = true;
+    }
+}
+
+static void ep_place(EyepieceState *e, int tag, Vector2 pos) {
+    for (int i = 0; i < e->det_n; i++)
+        if (e->det[i].tag == tag) { ep_place_i(e, i, pos); return; }
+}
+
+// Derive tonight's detail set for the primary target: the same conditions
+// the renderer uses, so every detail is genuinely on screen when noted.
+// Emergence times are staggered across the dwell, shuffled per (id, night).
+static void build_details(EyepieceState *e, const Dso *d, const Catalog *cat,
+                          const SkyState *sky, const Loadout *l,
+                          const Optics *o, float vis, long night, double jd) {
+    e->det_dso = d;
+    e->det_n = 0;
+    e->det_bogus = 0;
+    float ap_mm = l->scope->aperture_mm;
     bool gal = !strcmp(d->type, "GAL"), gc = !strcmp(d->type, "GC");
     bool oc = !strcmp(d->type, "OC");
     bool neb = !strcmp(d->type, "PN") || !strcmp(d->type, "EN") ||
                !strcmp(d->type, "SNR");
-    if (gc && ap_mm >= 150) real[nreal++] = "edges resolve into stars";
-    if ((gc || gal) && vis > 1.2f) real[nreal++] = "brighter toward the core";
-    if (gal && d->maj > d->min * 1.4f) real[nreal++] = "clearly elongated";
-    if (oc) real[nreal++] = "resolves into individual stars";
-    if (neb && vis > 2 && nreal < 4) real[nreal++] = "faint green-gray tint";
-    if ((!strcmp(d->id, "M31") || !strcmp(d->id, "M104") ||
-         !strcmp(d->id, "M64")) && ap_mm >= 150 && nreal < 4)
-        real[nreal++] = "a dark dust lane";
-    if (!strcmp(d->id, "M57") && nreal < 4) real[nreal++] = "a ring with a dark center";
-    if (!strcmp(d->id, "M27") && nreal < 4) real[nreal++] = "a two-lobed shape";
-    if (!strcmp(d->id, "M51") && nreal < 4) real[nreal++] = "a companion glow";
-    if (!strcmp(d->id, "M42") && mag > 40 && nreal < 4)
-        real[nreal++] = "a tight clump of stars inside";
-    if (nreal < 2) return 0;
-    if (nreal > 3) nreal = 3;
+    if (!strcmp(d->type, "DBL")) {
+        long di = d - cat->dbl_dsos;
+        if (di >= 0 && di < cat->ndbls) {
+            const DoubleStar *db = &cat->dbls[di];
+            ep_det_add(e, DT_DBL_SPLIT, "a clean split");
+            if (fabsf(db->bv1 - db->bv2) >= 0.35f)
+                ep_det_add(e, DT_DBL_COLOR, "a color contrast");
+        }
+    } else if (!strcmp(d->type, "LUN")) {
+        int nf;
+        const LunarFeature *lf = solarsys_features(&nf);
+        long fi = d - solarsys_feature_dsos();
+        if (fi >= 0 && fi < nf) {
+            switch (lf[fi].type) {
+                case LF_CRATER:
+                    ep_det_add(e, DT_LUN_FEATURE, "a sunlit rim");
+                    ep_det_add(e, DT_LUN_FEATURE, "a shadow-filled floor");
+                    break;
+                case LF_MARE:
+                    ep_det_add(e, DT_LUN_FEATURE, "a darker basalt floor");
+                    break;
+                case LF_MTN:
+                    ep_det_add(e, DT_LUN_FEATURE, "peaks catching the sun");
+                    break;
+                case LF_RILLE:
+                    ep_det_add(e, DT_LUN_FEATURE, "a thin shadowed groove");
+                    break;
+                case LF_RAY:
+                    ep_det_add(e, DT_LUN_FEATURE, "bright ray streaks");
+                    break;
+            }
+        }
+    } else if (!strcmp(d->type, "SOL")) {
+        const Dso *base = solarsys_dsos(jd);
+        long si = d - base;
+        if (si == 3) ep_det_add(e, DT_MARS_CAP, "a polar cap");
+        else if (si == 4) {
+            ep_det_add(e, DT_JUP_BELTS, "cloud belts");
+            ep_det_add(e, DT_JUP_MOONS, "moons in a line");
+        } else if (si == 5) ep_det_add(e, DT_SAT_RINGS, "the rings");
+        else if (si == 1 || si == 2) ep_det_add(e, DT_PHASE, "a distinct phase");
+    } else {
+        if (gc && ap_mm >= 150) ep_det_add(e, DT_EDGE, "edges resolve into stars");
+        if ((gc || gal) && vis > 1.2f) ep_det_add(e, DT_CORE, "brighter toward the core");
+        if (gal && d->maj > d->min * 1.4f) ep_det_add(e, DT_ELONG, "clearly elongated");
+        if (oc) ep_det_add(e, DT_RESOLVE, "resolves into stars");
+        if (neb && vis > 2) ep_det_add(e, DT_TINT, "faint green-gray tint");
+        if ((!strcmp(d->id, "M31") || !strcmp(d->id, "M104") ||
+             !strcmp(d->id, "M64")) && ap_mm >= 150)
+            ep_det_add(e, DT_LANE, "a dark dust lane");
+        if (!strcmp(d->id, "M57")) ep_det_add(e, DT_RINGHOLE, "a dark center");
+        if (!strcmp(d->id, "M27")) ep_det_add(e, DT_LOBES, "a two-lobed shape");
+        if (!strcmp(d->id, "M51")) {
+            ep_det_add(e, DT_COMPANION, "a companion glow");
+            if (ap_mm >= 200 && sky->bortle <= 3.5f)
+                ep_det_add(e, DT_MOTTLE, "traces of spiral arms");
+        }
+        if (!strcmp(d->id, "M42")) {
+            ep_det_add(e, DT_WINGS, "nebulous wings");
+            if (o->mag > 40)
+                ep_det_add(e, DT_TRAPEZIUM, "a tight clump of stars");
+        }
+        if ((!strcmp(d->id, "M33") || !strcmp(d->id, "M101")) &&
+            ap_mm >= 200 && sky->bortle <= 3.5f)
+            ep_det_add(e, DT_MOTTLE, "patchy mottling");
+    }
 
-    const char *decoys[7] = {
-        "obvious spiral arms", "a dark dust lane", "a bright central star",
-        "a strong reddish tint", "twin cores", "it pulses in brightness",
-        "a straight dark rift",
-    };
-    unsigned seed = hashstr(d->id) ^ 0x5157u;
-    e->quiz_n = 0;
-    for (int i = 0; i < nreal; i++) {
-        snprintf(e->quiz_label[e->quiz_n], 40, "%s", real[i]);
-        e->quiz_real[e->quiz_n] = true;
-        e->quiz_n++;
+    // staggered emergence across the dwell (30%..80%), order shuffled
+    // deterministically per (object, night): the same night always plays out
+    // the same way, and no two details pop at once
+    int n = e->det_n;
+    if (n == 0) return;
+    float slot[EP_MAX_DETAILS];
+    for (int i = 0; i < n; i++)
+        slot[i] = n == 1 ? 0.45f : 0.30f + 0.50f * i / (n - 1);
+    unsigned seed = fl_hash2(hashstr(d->id), (unsigned)night);
+    for (int i = n - 1; i > 0; i--) { // seeded Fisher-Yates
+        int j = (int)(fl_hash2(seed, (unsigned)i) % (unsigned)(i + 1));
+        float t = slot[i]; slot[i] = slot[j]; slot[j] = t;
     }
-    while (e->quiz_n < 5) {
-        const char *cand = decoys[(seed = seed * 1664525u + 1013904223u) % 7];
-        bool dup = false;
-        for (int i = 0; i < e->quiz_n; i++)
-            if (!strcmp(e->quiz_label[i], cand)) dup = true;
-        if (dup) continue;
-        snprintf(e->quiz_label[e->quiz_n], 40, "%s", cand);
-        e->quiz_real[e->quiz_n] = false;
-        e->quiz_n++;
-    }
-    // seeded shuffle so reals aren't always on top
-    for (int i = e->quiz_n - 1; i > 0; i--) {
-        int j2 = (int)((seed = seed * 1664525u + 1013904223u) % (unsigned)(i + 1));
-        char tmp[40];
-        memcpy(tmp, e->quiz_label[i], 40);
-        memcpy(e->quiz_label[i], e->quiz_label[j2], 40);
-        memcpy(e->quiz_label[j2], tmp, 40);
-        bool tb = e->quiz_real[i];
-        e->quiz_real[i] = e->quiz_real[j2];
-        e->quiz_real[j2] = tb;
-    }
-    memset(e->quiz_pick, 0, sizeof e->quiz_pick);
-    return e->quiz_n;
+    for (int i = 0; i < n; i++) e->det[i].emerge = slot[i];
 }
 
 // Picture-in-picture finder (red-dot / Telrad / 9x50 RACI): the missing rung
@@ -458,6 +687,20 @@ long eyepiece_frame(EyepieceState *e, const Catalog *cat, const Config *cfg,
     // "observe" a blur. Seeing wobble doesn't count against you; the knob does.
     bool focused = defocus_px < 1.5f;
 
+    // ---- detail spotting state (SPEC 14 A1) ----
+    // Details belong to the primary tracked target (the info-card one).
+    // The calendar night drives the deterministic emergence stagger.
+    long night = (long)floor(jd - 0.17);
+    det_cx = (float)cx; det_cy = (float)cy; det_Rpx = (float)Rpx;
+    if (jr->ntrack == 0) {
+        e->det_dso = NULL;
+        e->det_n = 0;
+    } else if (jr->track[0].dso != e->det_dso) {
+        build_details(e, jr->track[0].dso, cat, sky, l, &o,
+                      jr->track[0].vis, night, jd);
+    }
+    for (int i = 0; i < e->det_n; i++) e->det[i].on_screen = false;
+
     // ---- DSOs (under the stars; clusters add their own stars) ----
     // Every qualifying object in the field accrues dwell simultaneously.
     journal_frame_begin(jr);
@@ -584,6 +827,7 @@ long eyepiece_frame(EyepieceState *e, const Catalog *cat, const Config *cfg,
                 Color hole = bg_color(bg_sb);
                 hole.a = 190;
                 DrawEllipse((int)sc.x, (int)sc.y, rmaj * 0.42f, rminE * 0.42f, hole);
+                ep_place(e, DT_RINGHOLE, sc);
             } else if (!strcmp(d->id, "M27") && rmaj > 7) {
                 // the Dumbbell: two lobes north-south
                 tint.a = (unsigned char)(amax * 0.55f);
@@ -591,6 +835,7 @@ long eyepiece_frame(EyepieceState *e, const Catalog *cat, const Config *cfg,
                           rmaj * 0.5f, tint);
                 draw_glow((Vector2){ sc.x, sc.y + rmaj * 0.42f }, rmaj * 0.55f,
                           rmaj * 0.5f, tint);
+                ep_place(e, DT_LOBES, (Vector2){ sc.x, sc.y - rmaj * 0.42f });
             } else if (!strcmp(d->id, "M42") && rmaj > 10) {
                 // the Orion Nebula: wings + the Trapezium
                 tint.a = (unsigned char)(amax * 0.5f);
@@ -598,7 +843,10 @@ long eyepiece_frame(EyepieceState *e, const Catalog *cat, const Config *cfg,
                           rmaj * 0.7f, rmaj * 0.35f, tint);
                 draw_glow((Vector2){ sc.x + rmaj * 0.55f, sc.y + rmaj * 0.25f },
                           rmaj * 0.65f, rmaj * 0.33f, tint);
+                ep_place(e, DT_WINGS,
+                         (Vector2){ sc.x - rmaj * 0.55f, sc.y + rmaj * 0.3f });
                 if (o.mag > 40) {
+                    ep_place(e, DT_TRAPEZIUM, sc);
                     float ts = (float)(20.0 / 206265.0 * p.scale); // ~20" clump
                     DrawCircleV((Vector2){ sc.x - ts * 0.5f, sc.y - ts * 0.4f }, 1.3f, RAYWHITE);
                     DrawCircleV((Vector2){ sc.x + ts * 0.5f, sc.y - ts * 0.1f }, 1.2f, RAYWHITE);
@@ -614,12 +862,17 @@ long eyepiece_frame(EyepieceState *e, const Catalog *cat, const Config *cfg,
                 DrawLineEx((Vector2){ sc.x - rmaj * 0.85f, sc.y + loff },
                            (Vector2){ sc.x + rmaj * 0.85f, sc.y + loff },
                            rminE * 0.14f + 1, lane);
+                ep_place(e, DT_LANE, (Vector2){ sc.x, sc.y + loff });
             } else if (!strcmp(d->id, "M51") && rmaj > 8) {
                 // the Whirlpool's companion; spiral arcs in big glass, dark sky
                 tint.a = (unsigned char)(amax * 0.75f);
                 draw_glow((Vector2){ sc.x, sc.y - rmaj * 1.15f }, rmaj * 0.45f,
                           rmaj * 0.45f, tint);
+                ep_place(e, DT_COMPANION, (Vector2){ sc.x, sc.y - rmaj * 1.15f });
                 if (ap_mm >= 200 && sky->bortle <= 3.5f) {
+                    ep_place(e, DT_MOTTLE,
+                             (Vector2){ sc.x + cosf(1.8f) * rmaj * 0.57f,
+                                        sc.y + sinf(1.8f) * rmaj * 0.57f });
                     Color arc = { 215, 218, 224, (unsigned char)(amax * 0.5f) };
                     DrawCircleSector((Vector2){ sc.x, sc.y }, rmaj * 0.75f,
                                      20, 160, 18, (Color){ 0, 0, 0, 0 });
@@ -639,13 +892,28 @@ long eyepiece_frame(EyepieceState *e, const Catalog *cat, const Config *cfg,
                 for (int k2 = 0; k2 < 6; k2++) {
                     float aa = fl_frand(&ms) * 6.283f;
                     float rr2 = (0.3f + fl_frand(&ms) * 0.55f) * rmaj;
-                    draw_glow((Vector2){ sc.x + cosf(aa) * rr2,
-                                         sc.y + sinf(aa) * rr2 * (rminE / rmaj) },
-                              rmaj * 0.18f, rmaj * 0.15f, blob);
+                    Vector2 bp = { sc.x + cosf(aa) * rr2,
+                                   sc.y + sinf(aa) * rr2 * (rminE / rmaj) };
+                    draw_glow(bp, rmaj * 0.18f, rmaj * 0.15f, blob);
+                    if (k2 == 0) ep_place(e, DT_MOTTLE, bp);
                 }
             }
         }
 
+        // pin the primary target's distributed details (SPEC 14 A1)
+        if (d == e->det_dso) {
+            unsigned ds = hashstr(d->id) ^ 0xDE7u;
+            float ea = fl_frand(&ds) * 6.2832f;
+            ep_place(e, DT_CORE, sc);
+            ep_place(e, DT_TINT, sc);
+            ep_place(e, DT_RESOLVE,
+                     (Vector2){ sc.x + cosf(ea) * rmaj * 0.45f,
+                                sc.y + sinf(ea) * rmaj * 0.45f });
+            ep_place(e, DT_EDGE,
+                     (Vector2){ sc.x + cosf(ea) * rmaj * 0.72f,
+                                sc.y + sinf(ea) * rmaj * 0.72f });
+            ep_place(e, DT_ELONG, (Vector2){ sc.x + rmaj * 0.7f, sc.y });
+        }
     }
 
     // ---- stars (sorted by mag; averted vision can reach 0.6 past the limit) ----
@@ -823,7 +1091,7 @@ long eyepiece_frame(EyepieceState *e, const Catalog *cat, const Config *cfg,
                                        (Color){ 30, 31, 36, 255 });
                     if (R > 22)
                         ep_draw_moon_surface(sc, R, e_moon, north, ss_lon,
-                                             sol[i].illum);
+                                             sol[i].illum, u_moon);
                     DrawCircleLines((int)sc.x, (int)sc.y, R, (Color){ 60, 60, 62, 180 });
                 }
 
@@ -854,6 +1122,18 @@ long eyepiece_frame(EyepieceState *e, const Catalog *cat, const Config *cfg,
                     float fdist = sqrtf(fdx * fdx + fdy * fdy);
                     ep_observe(jr, &fd2[k], lf2[k].type == LF_RILLE ? 1.2f : 2.0f,
                                fdist, Rpx, 1.0f, focused, sim_dt);
+                    if (&fd2[k] == e->det_dso) {
+                        // lunar details sit on the feature, nudged apart so a
+                        // crater's rim and shadow are two distinct clicks
+                        float rpx2 = lf2[k].size_km * 0.5f / 1737.4f * R;
+                        if (rpx2 > 40) rpx2 = 40;
+                        for (int dk = 0; dk < e->det_n; dk++) {
+                            float side = dk == 0 ? 0.55f : -0.55f;
+                            ep_place_i(e, dk, (Vector2){
+                                fp.x + e_moon.x * rpx2 * side * (e->det_n > 1),
+                                fp.y + e_moon.y * rpx2 * side * (e->det_n > 1) });
+                        }
+                    }
                 }
             } else if (i == 1 || i == 2) { // Mercury, Venus: phases
                 float R = pr < 1.2f ? 1.2f : pr;
@@ -861,11 +1141,18 @@ long eyepiece_frame(EyepieceState *e, const Catalog *cat, const Config *cfg,
                                     : (Color){ 205, 200, 195, 255 };
                 ep_draw_phase_disk(sc, R, sundir, sol[i].illum, litc,
                                    (Color){ 28, 29, 33, 255 });
+                if (&sdso[i] == e->det_dso && R > 4)
+                    ep_place(e, DT_PHASE,
+                             (Vector2){ sc.x - sundir.x * R * 0.5f,
+                                        sc.y - sundir.y * R * 0.5f });
             } else if (i == 3) { // Mars
                 float R = pr < 1.2f ? 1.2f : pr;
                 DrawCircleV(sc, R, (Color){ 226, 130, 80, 255 });
-                if (R > 6) DrawCircleV((Vector2){ sc.x, sc.y - R * 0.7f }, R * 0.22f,
-                                       (Color){ 240, 238, 235, 230 }); // polar cap
+                if (R > 6) {
+                    DrawCircleV((Vector2){ sc.x, sc.y - R * 0.7f }, R * 0.22f,
+                                (Color){ 240, 238, 235, 230 }); // polar cap
+                    ep_place(e, DT_MARS_CAP, (Vector2){ sc.x, sc.y - R * 0.7f });
+                }
             } else if (i == 4) { // Jupiter + Galilean moons
                 float R = pr < 2 ? 2 : pr;
                 DrawCircleV(sc, R, (Color){ 236, 222, 192, 255 });
@@ -876,15 +1163,22 @@ long eyepiece_frame(EyepieceState *e, const Catalog *cat, const Config *cfg,
                     DrawRectangle((int)(sc.x - R * 0.95f), (int)(sc.y + R * 0.18f),
                                   (int)(R * 1.9f), (int)(R * 0.2f),
                                   (Color){ 176, 144, 116, 190 });
+                    ep_place(e, DT_JUP_BELTS,
+                             (Vector2){ sc.x, sc.y - R * 0.34f });
                 }
                 float gxy[4][2];
                 solarsys_galilean(jd, gxy);
+                bool moon_pinned = false;
                 for (int g = 0; g < 4; g++) {
                     float gx2 = -gxy[g][0], gy2 = gxy[g][1]; // +west -> screen east flip
                     if (gx2 * gx2 + gy2 * gy2 < 1.1f * 1.1f) continue; // on the disk
                     Vector2 mp2 = { sc.x + (east.x * gx2 + north.x * gy2) * R,
                                     sc.y + (east.y * gx2 + north.y * gy2) * R };
                     DrawCircleV(mp2, 1.4f, (Color){ 235, 235, 228, 240 });
+                    if (!moon_pinned && &sdso[i] == e->det_dso) {
+                        ep_place(e, DT_JUP_MOONS, mp2);
+                        moon_pinned = true;
+                    }
                 }
             } else if (i == 5) { // Saturn + rings
                 float R = pr < 2 ? 2 : pr;
@@ -900,6 +1194,9 @@ long eyepiece_frame(EyepieceState *e, const Catalog *cat, const Config *cfg,
                                        sc.y + (east.y * cosf(a1) * 2.25f + north.y * sinf(a1) * 2.25f * rb) * R };
                         DrawLineEx(p0, p1, R * 0.34f, (Color){ 216, 206, 178, 220 });
                     }
+                    ep_place(e, DT_SAT_RINGS,
+                             (Vector2){ sc.x + east.x * 1.8f * R,
+                                        sc.y + east.y * 1.8f * R });
                 }
                 DrawCircleV(sc, R, (Color){ 235, 224, 190, 255 });
             } else { // Uranus, Neptune, Mercury fallback
@@ -1008,6 +1305,11 @@ long eyepiece_frame(EyepieceState *e, const Catalog *cat, const Config *cfg,
         if (vis < 0.4f) vis = 0.4f;
         if (vis > 5) vis = 5;
         ep_observe(jr, &cat->dbl_dsos[i], vis, dist, Rpx, 1.0f, focused, sim_dt);
+        if (&cat->dbl_dsos[i] == e->det_dso) {
+            ep_place(e, DT_DBL_SPLIT, comp);
+            ep_place(e, DT_DBL_COLOR,
+                     (Vector2){ (sc.x + comp.x) * 0.5f, (sc.y + comp.y) * 0.5f });
+        }
     }
 
     // field stop + mask outside the circle
@@ -1017,6 +1319,87 @@ long eyepiece_frame(EyepieceState *e, const Catalog *cat, const Config *cfg,
 
     if (gaze_in) // gaze marker (averted-vision aid)
         DrawCircleLines((int)mouse.x, (int)mouse.y, 9, (Color){ 120, 60, 60, 90 });
+
+    // ---- sketching (SPEC 14 A2): freehand strokes over the live view ----
+    static bool sk_pen_down = false;
+    if (e->sketch_open) {
+        sketch_draw(&e->sketch, (Vector2){ (float)cx, (float)cy }, (float)Rpx,
+                    (Color){ 205, 208, 215, 175 }, 1.4f);
+        if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && gaze_in)
+            sk_pen_down = sketch_stroke_begin(&e->sketch);
+        if (IsMouseButtonDown(MOUSE_BUTTON_LEFT) && gaze_in && sk_pen_down &&
+            e->sketch.nstrokes > 0) {
+            float ux = (mouse.x - (float)cx) / (float)Rpx;
+            float uy = (mouse.y - (float)cy) / (float)Rpx;
+            int last = e->sketch.npts - 1;
+            int st = e->sketch.start[e->sketch.nstrokes - 1];
+            bool fresh = e->sketch.npts == st; // first point of this stroke
+            if (fresh || (e->sketch.x[last] - ux) * (e->sketch.x[last] - ux) +
+                         (e->sketch.y[last] - uy) * (e->sketch.y[last] - uy) >
+                         0.006f * 0.006f)
+                sketch_stroke_point(&e->sketch, ux, uy);
+        }
+        if (!IsMouseButtonDown(MOUSE_BUTTON_LEFT)) sk_pen_down = false;
+        if (IsMouseButtonPressed(MOUSE_BUTTON_RIGHT)) sketch_undo(&e->sketch);
+        const char *skmsg = "SKETCHING  -  draw in the field, right-click undoes a stroke";
+        DrawText(skmsg, (int)cx - MeasureText(skmsg, 10) / 2, 48, 10,
+                 (Color){ 200, 195, 170, 200 });
+    } else {
+        sk_pen_down = false;
+    }
+
+    // ---- detail spotting (SPEC 14 A1): perception, shimmer, noting ----
+    if (e->det_dso && !e->sketch_open) {
+        float dfrac = 0;
+        for (int i = 0; i < jr->ntrack; i++)
+            if (jr->track[i].dso == e->det_dso)
+                dfrac = (float)(jr->track[i].dwell_s / jr->dwell_need_s);
+        for (int k = 0; k < e->det_n; k++) {
+            EpDetail *dt = &e->det[k];
+            bool per = dt->on_screen && focused && dfrac >= dt->emerge;
+            float g = 0;
+            if (per && gaze_in) {
+                float gd = sqrtf((mouse.x - dt->pos.x) * (mouse.x - dt->pos.x) +
+                                 (mouse.y - dt->pos.y) * (mouse.y - dt->pos.y));
+                g = averted_gain(gd, (float)Rpx, l->ep->afov_deg,
+                                 (float)cfg->averted_gain_mag);
+            }
+            // fresh out of the dark: only averted vision teases it out;
+            // it firms up for direct view a little deeper into the dwell
+            if (per && dfrac < dt->emerge + 0.15f && g < 0.08f) per = false;
+            dt->perceivable = per;
+            if (per && !dt->noted && g > 0.08f) {
+                // the faintest affordance: an averted-vision shimmer
+                float pulse = 0.5f + 0.5f * sinf(e->wobble_t * 2.1f + k * 2.3f);
+                DrawCircleLines((int)dt->pos.x, (int)dt->pos.y,
+                                10.0f + pulse * 3.0f,
+                                (Color){ 190, 196, 210,
+                                         (unsigned char)(14 + pulse * 16) });
+            }
+        }
+        if (gaze_in && e->det_n > 0 &&
+            IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+            int hit = -1;
+            bool near_known = false;
+            float best = 40.0f; // generous: you point roughly, not surgically
+            for (int k = 0; k < e->det_n; k++) {
+                float dx2 = mouse.x - e->det[k].pos.x;
+                float dy2 = mouse.y - e->det[k].pos.y;
+                float dd = sqrtf(dx2 * dx2 + dy2 * dy2);
+                if (e->det[k].on_screen && e->det[k].noted && dd < 40.0f)
+                    near_known = true; // re-pointing at a noted detail: no-op
+                if (!e->det[k].perceivable || e->det[k].noted) continue;
+                if (dd < best) { best = dd; hit = k; }
+            }
+            if (hit >= 0) {
+                e->det[hit].noted = true;
+                // AUDIO: soft pencil-scratch "noted" cue goes here
+            } else if (!near_known) {
+                e->det_bogus++; // noted something that isn't there
+                // AUDIO: hesitant eraser "doubtful note" cue goes here
+            }
+        }
+    }
 
     if (l->scope->fixed_mag <= 0) // finders ride on telescopes only
         ep_draw_finder(cat, cfg, mnt, jd, sky,
@@ -1102,19 +1485,22 @@ long eyepiece_frame(EyepieceState *e, const Catalog *cat, const Config *cfg,
                           TextFormat("Log %s", jr->track[i].dso->id)) || l_key) {
                 l_key = false;
                 const Dso *just = jr->track[i].dso;
-                bool dsoish = strcmp(just->type, "SOL") && strcmp(just->type, "LUN") &&
-                              strcmp(just->type, "DBL");
-                if (dsoish && !e->quiz_open &&
-                    build_quiz(e, just, l->scope->aperture_mm, o.mag,
-                               jr->track[i].vis) >= 3) {
-                    e->quiz_open = true;
-                    e->quiz_dso = just;
-                } else {
-                    earned += journal_log_i(jr, i, jd, l, sky->bortle,
-                                            sky->seeing_arcsec, 1.0f);
-                    (void)just;
-                    i--; // entry removed; re-examine this slot
+                // quality multiplier: details noted in the field (A1) and a
+                // sketch attached tonight (A2) — same 0.6..2.0 range the old
+                // quiz used, so the CSV quality column reads the same
+                float mult = 1.0f;
+                if (just == e->det_dso && e->det_n > 0) {
+                    for (int k = 0; k < e->det_n; k++)
+                        if (e->det[k].noted) mult += 0.3f;
+                    mult -= 0.25f * e->det_bogus;
                 }
+                if (ep_sketch_tonight(e, just->id, night)) mult *= 1.15f;
+                if (mult < 0.6f) mult = 0.6f;
+                if (mult > 2.0f) mult = 2.0f;
+                earned += journal_log_i(jr, i, jd, l, sky->bortle,
+                                        sky->seeing_arcsec, mult);
+                if (just == e->det_dso) e->det_dso = NULL; // rebuild next frame
+                i--; // entry removed; re-examine this slot
                 ty += 30;
                 continue;
             }
@@ -1128,6 +1514,34 @@ long eyepiece_frame(EyepieceState *e, const Catalog *cat, const Config *cfg,
         ty += 30;
     }
     ty += 4;
+    // sketch controls (A2): sketch the field while a dwell runs
+    if (!e->sketch_open && jr->ntrack > 0) {
+        if (ui_button((Rectangle){ (float)rx, (float)ty, (float)rw, 24 },
+                      "Sketch this field")) {
+            e->sketch_open = true;
+            snprintf(e->sketch_id, sizeof e->sketch_id, "%s",
+                     jr->track[0].dso->id);
+            char sp[96]; // resume tonight's sketch of this target, if any
+            sketch_path(sp, sizeof sp, e->sketch_id, night);
+            if (!FileExists(sp) || !sketch_load(&e->sketch, sp))
+                sketch_clear(&e->sketch);
+        }
+        ty += 30;
+    } else if (e->sketch_open) {
+        if (ui_button((Rectangle){ (float)rx, (float)ty, 70, 24 }, "Done")) {
+            if (e->sketch.nstrokes > 0 &&
+                sketch_save(&e->sketch, e->sketch_id, night, jd)) {
+                e->sk_cache_have = -1; // refresh the sketch-exists cache
+                // AUDIO: pencil-down / page-turn "sketch saved" cue goes here
+            }
+            e->sketch_open = false;
+        }
+        if (ui_button((Rectangle){ (float)(rx + 76), (float)ty, 70, 24 }, "Undo"))
+            sketch_undo(&e->sketch);
+        if (ui_button((Rectangle){ (float)(rx + 152), (float)ty, 70, 24 }, "Cancel"))
+            e->sketch_open = false;
+        ty += 30;
+    }
     if (goto_available && jr->ntrack > 0) {
         if (ui_button((Rectangle){ (float)rx, (float)ty, (float)rw, 24 },
                       "Sync GoTo on this field") && act)
@@ -1202,6 +1616,27 @@ long eyepiece_frame(EyepieceState *e, const Catalog *cat, const Config *cfg,
                      rx, ty, 10, lab);
             ty += 13;
         }
+        // field notes: details noted during this dwell + sketch status (A1/A2)
+        if (e->det_dso == d) {
+            ty += 2;
+            for (int k = 0; k < e->det_n; k++) {
+                if (!e->det[k].noted) continue;
+                DrawText(TextFormat("noted: %s", e->det[k].label), rx, ty, 10,
+                         (Color){ 150, 190, 150, 255 });
+                ty += 12;
+            }
+            if (e->det_bogus > 0) {
+                DrawText(TextFormat("%d doubtful note%s", e->det_bogus,
+                                    e->det_bogus == 1 ? "" : "s"),
+                         rx, ty, 10, (Color){ 200, 130, 100, 255 });
+                ty += 12;
+            }
+        }
+        if (ep_sketch_tonight(e, d->id, night)) {
+            DrawText("sketch attached (x1.15)", rx, ty, 10,
+                     (Color){ 235, 210, 140, 255 });
+            ty += 12;
+        }
     }
 
     // bottom: aim + drift direction
@@ -1238,53 +1673,6 @@ long eyepiece_frame(EyepieceState *e, const Catalog *cat, const Config *cfg,
         const char *msg = "BEST VIEW YET!";
         DrawText(msg, (int)cx - MeasureText(msg, 26) / 2, 84, 26,
                  (Color){ 235, 210, 140, (unsigned char)(255 * fade) });
-    }
-
-    // ---- detail-spotting quiz (optional log step) ----
-    if (e->quiz_open) {
-        int qi = -1;
-        for (int i = 0; i < jr->ntrack; i++)
-            if (jr->track[i].dso == e->quiz_dso) qi = i;
-        if (qi < 0) {
-            e->quiz_open = false; // target slipped away
-        } else {
-            int qw = 340, qh = 96 + e->quiz_n * 24;
-            int qx = (int)cx - qw / 2, qy = (int)cy - qh / 2;
-            DrawRectangle(qx, qy, qw, qh, (Color){ 18, 22, 30, 246 });
-            DrawRectangleLines(qx, qy, qw, qh, (Color){ 90, 98, 118, 255 });
-            DrawText(TextFormat("What did you notice in %s?", e->quiz_dso->id),
-                     qx + 14, qy + 12, 12, RAYWHITE);
-            DrawText("pick everything you can actually see",
-                     qx + 14, qy + 30, 10, (Color){ 140, 150, 170, 255 });
-            for (int i = 0; i < e->quiz_n; i++) {
-                Rectangle rr = { (float)(qx + 12), (float)(qy + 48 + i * 24),
-                                 (float)(qw - 24), 22 };
-                if (ui_row(rr, e->quiz_label[i], e->quiz_pick[i] ? "[x]" : "[ ]",
-                           e->quiz_pick[i], (Color){ 210, 214, 226, 255 }))
-                    e->quiz_pick[i] = !e->quiz_pick[i];
-            }
-            float by2 = (float)(qy + qh - 36);
-            if (ui_button((Rectangle){ (float)(qx + 12), by2, 130, 28 }, "Log it")) {
-                int hits = 0, misses = 0;
-                for (int i = 0; i < e->quiz_n; i++) {
-                    if (e->quiz_pick[i] && e->quiz_real[i]) hits++;
-                    if (e->quiz_pick[i] && !e->quiz_real[i]) misses++;
-                }
-                float mult = 1.0f + 0.3f * hits - 0.25f * misses;
-                if (mult < 0.6f) mult = 0.6f;
-                if (mult > 2.0f) mult = 2.0f;
-                earned += journal_log_i(jr, qi, jd, l, sky->bortle,
-                                        sky->seeing_arcsec, mult);
-                e->quiz_open = false;
-            }
-            if (ui_button((Rectangle){ (float)(qx + 152), by2, 100, 28 }, "Skip quiz")) {
-                earned += journal_log_i(jr, qi, jd, l, sky->bortle,
-                                        sky->seeing_arcsec, 1.0f);
-                e->quiz_open = false;
-            }
-            if (ui_button((Rectangle){ (float)(qx + qw - 76), by2, 64, 28 }, "Back"))
-                e->quiz_open = false;
-        }
     }
 
     return earned;
