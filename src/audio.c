@@ -21,7 +21,8 @@ static Sound s_wind, s_crick, s_hum, s_owl, s_dog;
 // effects
 static Sound s_click, s_ding, s_motor, s_focus, s_nudge, s_scratch;
 // stingers
-static Sound s_first, s_best, s_trace, s_buy, s_cert, s_flight, s_dawn;
+static Sound s_first, s_best, s_trace, s_buy, s_cert, s_flight, s_dawn, s_wow;
+static double duck_until = -1.0; // ambience ducked through this GetTime()
 // music
 static Sound m_menu, m_cer;
 
@@ -289,6 +290,16 @@ static Sound synth_cert(float *f, int n) {
     return from_f(f, n);
 }
 
+// the first-wow pad: one soft low swell, long attack, no percussion —
+// the world holds its breath for a second (SPEC 14 B4)
+static Sound synth_wow(float *f, int n) {
+    memset(f, 0, (size_t)n * sizeof(float));
+    add_tone(f, n, 0.00, 2.50, 65.41, 0.10f, 0.900, 0.5f);  // C2
+    add_tone(f, n, 0.30, 2.20, 98.00, 0.07f, 0.900, 0.4f);  // G2
+    add_tone(f, n, 0.60, 1.90, 130.81, 0.05f, 0.800, 0.3f); // C3
+    return from_f(f, n);
+}
+
 static Sound synth_firstlight(float *f, int n) {
     memset(f, 0, (size_t)n * sizeof(float));
     add_tone(f, n, 0.00, 2.40, 130.81, 0.12f, 0.300, 0.4f);  // C3 ground
@@ -388,6 +399,7 @@ void audio_init(float fx_vol, float amb_vol, float mus_vol) {
     s_cert = synth_cert(f, (int)(RATE * 1.6f));
     s_flight = synth_firstlight(f, (int)(RATE * 3.0f));
     s_dawn = synth_dawn(f, (int)(RATE * 1.8f));
+    s_wow = synth_wow(f, (int)(RATE * 3.2f));
 
     m_menu = synth_menu_music(f, RATE * 30, RATE);
     m_cer = synth_ceremony_music(f, RATE * 38);
@@ -420,9 +432,16 @@ void audio_update(bool observing, bool slewing) {
         if (!IsSoundPlaying(s_wind)) PlaySound(s_wind);
         if (!IsSoundPlaying(s_crick)) PlaySound(s_crick);
         if (!IsSoundPlaying(s_hum)) PlaySound(s_hum);
-        SetSoundVolume(s_wind, g_wind * v_amb);
-        SetSoundVolume(s_crick, g_crick * v_amb);
-        SetSoundVolume(s_hum, g_hum * v_amb);
+        // the wow moment ducks the world for a breath, then it eases back
+        float duck = 1.0f;
+        if (duck_until > 0) {
+            double left = duck_until - GetTime();
+            if (left <= 0) duck_until = -1.0;
+            else duck = left > 1.0 ? 0.25f : 1.0f - 0.75f * (float)left;
+        }
+        SetSoundVolume(s_wind, g_wind * v_amb * duck);
+        SetSoundVolume(s_crick, g_crick * v_amb * duck);
+        SetSoundVolume(s_hum, g_hum * v_amb * duck);
         // rare one-shots on a wall-clock timer (presentation only)
         double now = GetTime();
         if (next_owl < 0) next_owl = now + 15 + frand01() * 35;
@@ -520,3 +539,7 @@ void audio_sting_purchase(void) { play_fx(s_buy, 1.0f); }
 void audio_sting_certificate(void) { play_fx(s_cert, 1.0f); }
 void audio_sting_firstlight(void) { play_fx(s_flight, 1.0f); }
 void audio_sting_dawn(void) { play_fx(s_dawn, 0.9f); }
+void audio_wow(void) {
+    play_fx(s_wow, 0.8f);
+    duck_until = GetTime() + 4.0; // hold the hush while the line fades
+}

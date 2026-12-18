@@ -1755,8 +1755,7 @@ int game_run(Config *cfg, Catalog *cat) {
                                  : "there it is.");
                     if (is_moon) sv.wow_moon = 1; else sv.wow_planet = 1;
                     save_write(&sv, save_path);
-                    // AUDIO: first-wow moment — duck the ambience, one soft
-                    // low pad swell (~2 s), no percussion
+                    audio_wow();
                 }
             }
             if (wow_t > 0) {
@@ -1834,8 +1833,7 @@ int game_run(Config *cfg, Catalog *cat) {
                         flight_t = 4.0f;
                         snprintf(flight_scope, sizeof flight_scope, "%s",
                                  gear.scope->name);
-                        // AUDIO: first-light stinger — brighter and longer
-                        // than the log ding, a small ceremony
+                        audio_sting_firstlight();
                     }
                 }
                 // the first-wow line, under the view circle, understated
@@ -2597,9 +2595,8 @@ int game_run(Config *cfg, Catalog *cat) {
                          (Color){ 170, 178, 195, 255 });
                 ry += 30;
             }
-            // MERGE: replace progs.nights with the economy agent's
-            // nights-under-stars accessor if one lands (same ledger source)
-            DrawText(TextFormat("nights under the stars: %d", progs.nights),
+            DrawText(TextFormat("nights under the stars: %ld",
+                                progs_lifetime_nights(&progs)),
                      rx, ry, 14, RAYWHITE);
             ry += 26;
 

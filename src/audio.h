@@ -48,5 +48,6 @@ void audio_sting_purchase(void);   // shop: soft till pair
 void audio_sting_certificate(void);// program/achievement: small fanfare
 void audio_sting_firstlight(void); // first light with a new scope: grander
 void audio_sting_dawn(void);       // the night is over: two falling notes
+void audio_wow(void);              // first-wow: low pad swell + ambience duck
 
 #endif

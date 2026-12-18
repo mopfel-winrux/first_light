@@ -656,8 +656,14 @@ long eyepiece_frame(EyepieceState *e, const Catalog *cat, const Config *cfg,
     if (IsKeyDown(KEY_D)) mount_nudge(mnt, nudge, 0);
     if (IsKeyDown(KEY_W)) mount_nudge(mnt, 0, nudge);
     if (IsKeyDown(KEY_S)) mount_nudge(mnt, 0, -nudge);
-    if (IsKeyDown(KEY_LEFT_BRACKET))  e->focus_pos -= 0.35f * GetFrameTime();
-    if (IsKeyDown(KEY_RIGHT_BRACKET)) e->focus_pos += 0.35f * GetFrameTime();
+    if (IsKeyDown(KEY_LEFT_BRACKET)) {
+        e->focus_pos -= 0.35f * GetFrameTime();
+        audio_focus_tick();
+    }
+    if (IsKeyDown(KEY_RIGHT_BRACKET)) {
+        e->focus_pos += 0.35f * GetFrameTime();
+        audio_focus_tick();
+    }
     if (e->focus_pos < 0) e->focus_pos = 0;
     if (e->focus_pos > 1) e->focus_pos = 1;
     e->wobble_t += GetFrameTime();
@@ -1406,10 +1412,10 @@ long eyepiece_frame(EyepieceState *e, const Catalog *cat, const Config *cfg,
             }
             if (hit >= 0) {
                 e->det[hit].noted = true;
-                // AUDIO: soft pencil-scratch "noted" cue goes here
+                audio_log_scratch(); // soft pencil scratch: noted
             } else if (!near_known) {
                 e->det_bogus++; // noted something that isn't there
-                // AUDIO: hesitant eraser "doubtful note" cue goes here
+                audio_click();  // hesitant: that may not have been real
             }
         }
     }
@@ -1422,6 +1428,7 @@ long eyepiece_frame(EyepieceState *e, const Catalog *cat, const Config *cfg,
     // ---- logging + right rail (all clickable) ----
     journal_frame_end(jr);
     long earned = 0;
+    bool log_first = false; // any first-time log this frame (for the stinger)
 
     int rx = W - RAIL_W + 14;
     int rw = RAIL_W - 28;
@@ -1517,6 +1524,7 @@ long eyepiece_frame(EyepieceState *e, const Catalog *cat, const Config *cfg,
                 if (ep_sketch_tonight(e, just->id, night)) mult *= 1.15f;
                 if (mult < 0.6f) mult = 0.6f;
                 if (mult > 2.0f) mult = 2.0f;
+                if (!journal_ever_logged(jr, just->id)) log_first = true;
                 earned += journal_log_i(jr, i, jd, l, sky->bortle,
                                         sky->seeing_arcsec, mult);
                 if (just == e->det_dso) e->det_dso = NULL; // rebuild next frame
@@ -1552,7 +1560,7 @@ long eyepiece_frame(EyepieceState *e, const Catalog *cat, const Config *cfg,
             if (e->sketch.nstrokes > 0 &&
                 sketch_save(&e->sketch, e->sketch_id, night, jd)) {
                 e->sk_cache_have = -1; // refresh the sketch-exists cache
-                // AUDIO: pencil-down / page-turn "sketch saved" cue goes here
+                audio_log_scratch();   // pencil down: sketch saved
             }
             e->sketch_open = false;
         }
@@ -1682,7 +1690,12 @@ long eyepiece_frame(EyepieceState *e, const Catalog *cat, const Config *cfg,
     }
     DrawText(TextFormat("aim alt %.0f az %.0f   1x real time", mnt->aim_alt, mnt->aim_az),
              14, H - 22, 10, (Color){ 150, 150, 165, 200 });
-    if (earned > 0) audio_ding();
+    if (earned > 0) {
+        audio_log_scratch();
+        if (log_first) audio_sting_first();
+        else if (jr->last_best_view) audio_sting_best();
+        else audio_ding();
+    }
     if (jr->last_best_view) { // stinger: this log beat the personal best
         jr->last_best_view = false;
         e->stinger_t = 2.6f;
