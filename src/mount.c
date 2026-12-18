@@ -1,5 +1,6 @@
 #include "mount.h"
 #include "astro.h"
+#include "audio.h"
 #include <math.h>
 
 void mount_init(Mount *m) {
@@ -91,6 +92,7 @@ void mount_set_mode(Mount *m, MountMode mode) {
 }
 
 void mount_nudge(Mount *m, double daz, double dalt) {
+    audio_nudge_tick(); // soft mechanical tick (self-throttled)
     if (m->mode == MOUNT_ALTAZ) {
         double c = cos(m->aim_alt * 3.14159265358979 / 180.0);
         if (c < 0.05) c = 0.05;

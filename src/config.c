@@ -23,6 +23,8 @@ void config_defaults(Config *c) {
     c->dso_vis_offset = 0.3;
     c->averted_gain_mag = 0.6;
     c->sound_volume = 0.7;
+    c->music_volume = 0.5;
+    c->ambience_volume = 0.8;
     c->best_view_frac = 0.5;
     c->special_mult = 2.5;
     c->rp_glimpse_vis = 0.45;
@@ -70,6 +72,8 @@ bool config_load(Config *c, const char *path) {
         else if (!strcmp(key, "dso_vis_offset")) c->dso_vis_offset = atof(val);
         else if (!strcmp(key, "averted_gain_mag")) c->averted_gain_mag = atof(val);
         else if (!strcmp(key, "sound_volume")) c->sound_volume = atof(val);
+        else if (!strcmp(key, "music_volume")) c->music_volume = atof(val);
+        else if (!strcmp(key, "ambience_volume")) c->ambience_volume = atof(val);
         else if (!strcmp(key, "best_view_frac")) c->best_view_frac = atof(val);
         else if (!strcmp(key, "special_mult")) c->special_mult = atof(val);
         else if (!strcmp(key, "rp_glimpse_vis")) c->rp_glimpse_vis = atof(val);
@@ -112,7 +116,8 @@ void config_save(const Config *c, const char *path) {
                     "time_scale_eyepiece",
                     "window_w", "window_h", "seeing_arcsec", "reddot_error_deg",
                     "realistic_orientation", "log_dwell_seconds", "dso_vis_offset",
-                    "averted_gain_mag", "sound_volume", "best_view_frac",
+                    "averted_gain_mag", "sound_volume", "music_volume",
+                    "ambience_volume", "best_view_frac",
                     "special_mult", "streak_bonus_pct", "rp_glimpse_vis",
                     "rp_seen_vis", "rp_glimpse_frac", "rp_seen_frac",
                     "rp_multiplier", "drift_multiplier", "seeing_strength" };
@@ -149,7 +154,8 @@ void config_save(const Config *c, const char *path) {
         c->time_scale_chart, c->time_scale_eyepiece, c->window_w, c->window_h,
         c->seeing_arcsec, c->reddot_error_deg, c->realistic_orientation ? 1 : 0,
         c->log_dwell_seconds, c->dso_vis_offset, c->averted_gain_mag);
-    fprintf(f, "sound_volume = %g\n", c->sound_volume);
+    fprintf(f, "sound_volume = %g\nmusic_volume = %g\nambience_volume = %g\n",
+            c->sound_volume, c->music_volume, c->ambience_volume);
     fprintf(f, "best_view_frac = %g\nspecial_mult = %g\n",
             c->best_view_frac, c->special_mult);
     fprintf(f, "time_scale_chart_min = %g\n", c->time_scale_chart_min);
