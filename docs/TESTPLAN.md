@@ -243,6 +243,28 @@ Setup: copy `zig-out/first-light/` to the test machine. Fresh start = delete
       (opens the dialog at frame 5, slews at frame 10; also skips the
       alignment screen).
 
+## 16. Demo build (SPEC 14 C8 — new)
+Build with `zig build -Ddemo=true` (exes become first-light-demo /
+first-light-sandbox-demo; the normal build is byte-for-byte unaffected).
+- [ ] Menu: gold DEMO tag next to the version string; MESSIER MARATHON
+      button gone; JUST OBSERVE still there.
+- [ ] Calendar is the fixed week 2026-08-08 .. 08-14 (Perseids on the Aug 12
+      new moon). New saves start on 8/8 whatever the real date; cells past
+      8/14 are dim "full game" and unclickable; skip-ahead can't pass 8/14;
+      "DEMO WEEK" footer line.
+- [ ] After the last night's dawn the calendar shows the permanent end card
+      ("the sky goes on..."), Observe is gone, Shop/Journal/menu still work,
+      and resetting a slot from the menu replays the week.
+- [ ] Shop: only the 7x50s, the 60mm and the 32mm Plossl are buyable; every
+      other row stays visible, greyed "full game"; Buy button reads "In the
+      full game". Club venues (dark site / bookings) show the same tag even
+      on an imported full-game save (saves stay compatible both ways).
+- [ ] Journal: all walls render with a "DEMO WEEK" watermark line.
+- [ ] Just Observe / sandbox: capped at 30 real minutes per launch, then a
+      gentle card; click returns to the menu (standalone: closes).
+- [ ] Demo-only env hooks: STARGAZER_SHOP=1 opens the shop for shots;
+      STARGAZER_DEMO_CAP_S=N shortens the Just Observe cap.
+
 ## Known gaps — do not file as bugs (M4 remainder)
 - Lunar surface features & terminator gameplay not yet in (Moon is a smooth
   phase disk); events (meteors/ISS/comets), dark-site trips, club scopes and

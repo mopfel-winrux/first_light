@@ -34,8 +34,12 @@ int main(void) {
         fprintf(stderr, "warning: moon_features.csv missing - lunar game disabled\n");
 
     SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_MSAA_4X_HINT);
-#ifdef STARGAZER_SANDBOX
+#if defined(STARGAZER_SANDBOX) && defined(STARGAZER_DEMO)
+    InitWindow(cfg.window_w, cfg.window_h, "First Light [sandbox demo]");
+#elif defined(STARGAZER_SANDBOX)
     InitWindow(cfg.window_w, cfg.window_h, "First Light [sandbox]");
+#elif defined(STARGAZER_DEMO)
+    InitWindow(cfg.window_w, cfg.window_h, "First Light [demo]");
 #else
     InitWindow(cfg.window_w, cfg.window_h, "First Light");
 #endif

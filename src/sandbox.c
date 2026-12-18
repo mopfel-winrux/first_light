@@ -107,9 +107,44 @@ int sandbox_run_mode(Config *cfgp, Catalog *catp, bool embedded) {
             }
     }
     int frame = 0;
+#ifdef STARGAZER_DEMO
+    // The demo's free look at the sky: half an hour of real time per launch
+    // (cumulative across visits), then a gentle card and back to the menu.
+    // STARGAZER_DEMO_CAP_S shortens the cap for testing.
+    static double demo_used_s = 0;
+    double demo_cap_s = 30.0 * 60.0;
+    if (getenv("STARGAZER_DEMO_CAP_S"))
+        demo_cap_s = atof(getenv("STARGAZER_DEMO_CAP_S"));
+    double demo_t0 = GetTime();
+#endif
 
     while (!WindowShouldClose()) {
         audio_update(true, mnt.slewing);
+#ifdef STARGAZER_DEMO
+        if (demo_used_s + GetTime() - demo_t0 >= demo_cap_s) {
+            if (shot && ++frame >= shot_frame) {
+                TakeScreenshot(shot);
+                break;
+            }
+            BeginDrawing();
+            ClearBackground((Color){ 6, 8, 14, 255 });
+            int dmx = GetScreenWidth() / 2, dmy = GetScreenHeight() / 2;
+            const char *d1 = "that's the demo's half hour under the stars";
+            const char *d2 = "the sky goes on. the full game follows it.";
+            const char *d3 = embedded ? "wishlist First Light - click for the menu"
+                                      : "wishlist First Light - click to close";
+            DrawText(d1, dmx - MeasureText(d1, 12) / 2, dmy - 44, 12,
+                     (Color){ 150, 158, 175, 255 });
+            DrawText(d2, dmx - MeasureText(d2, 16) / 2, dmy - 12, 16, RAYWHITE);
+            DrawText(d3, dmx - MeasureText(d3, 12) / 2, dmy + 26, 12,
+                     (Color){ 235, 210, 140, 255 });
+            EndDrawing();
+            if (IsMouseButtonReleased(MOUSE_BUTTON_LEFT) ||
+                IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_ESCAPE))
+                break;
+            continue;
+        }
+#endif
         if (shot && ++frame == shot_frame) {
             TakeScreenshot(shot);
             break;
@@ -231,6 +266,9 @@ int sandbox_run_mode(Config *cfgp, Catalog *catp, bool embedded) {
         }
         EndDrawing();
     }
+#ifdef STARGAZER_DEMO
+    demo_used_s += GetTime() - demo_t0; // the half hour spans re-entries
+#endif
 
     return 0;
 }
