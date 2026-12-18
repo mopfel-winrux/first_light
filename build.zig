@@ -49,6 +49,7 @@ pub fn build(b: *std.Build) void {
         "src/programs.c",
         "src/sketch.c",
         "src/mentor.c",
+        "src/marathon.c",
     };
     const cflags_sandbox = cflags ++ [_][]const u8{"-DSTARGAZER_SANDBOX"};
 

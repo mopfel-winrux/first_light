@@ -57,6 +57,8 @@ typedef struct {
     float rp_glimpse_frac;
     float rp_seen_frac;
     double rp_multiplier;     // global RP scale (settings.cfg)
+    bool ephemeral;           // in-memory only: never appends to the CSV
+                              // (Marathon Mode runs; defaults false)
     char path[32];            // this save's logbook file
 } Journal;
 

@@ -211,7 +211,7 @@ long journal_log_i(Journal *j, int i, double jd,
     if (rp < 1) rp = 1;
     j->rp += rp;
 
-    FILE *f = fopen(j->path, "a");
+    FILE *f = j->ephemeral ? NULL : fopen(j->path, "a");
     if (f) {
         if (ftell(f) == 0)
             fprintf(f, "date_utc,id,rp,scope,eyepiece,filter,bortle,seeing,quality\n");
@@ -241,7 +241,7 @@ long journal_award(Journal *j, double jd, const char *id, long rp,
         return 0;
     }
     j->rp += rp;
-    FILE *f = fopen(j->path, "a");
+    FILE *f = j->ephemeral ? NULL : fopen(j->path, "a");
     if (f) {
         if (ftell(f) == 0)
             fprintf(f, "date_utc,id,rp,scope,eyepiece,filter,bortle,seeing\n");
