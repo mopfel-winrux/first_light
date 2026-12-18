@@ -13,7 +13,7 @@
 // persisted as ledger rows), so old logbooks upgrade cleanly on load and
 // nothing ever re-awards.
 
-#define PROGS_N 11
+#define PROGS_N 13
 #define PROGS_NACH 10
 #define PROGS_IDX_M110 2     // PROG_M110's slot in PROGS_DEFS
 
@@ -41,6 +41,14 @@ extern const CaldwellTag PROGS_CALDWELL[PROGS_NCALDTAGS];
 // NGC objects already present in dso.csv. A progress bar, not a wall.
 #define PROGS_NHERSCHEL 40
 extern const char *const PROGS_HERSCHEL[PROGS_NHERSCHEL];
+
+// The full Herschel 400 (second-act content drop, 2026-12-18): every member
+// the game carries, as dso.csv ids (Messier ids where the NGC number is a
+// Messier object; NGC 650+651 are the two halves of M76 and count as one).
+// 396 of the 400 ship — NGC 136, 2024 and 2126 lack a trustworthy catalog
+// magnitude and are left out rather than invented. Open from night one.
+#define PROGS_NH400 396
+extern const char *const PROGS_H400[PROGS_NH400];
 
 typedef struct {
     const char *id;      // award id in the ledger (<= 15 chars)
