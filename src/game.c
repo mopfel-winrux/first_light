@@ -2349,19 +2349,20 @@ int game_run(Config *cfg, Catalog *cat) {
             // typing a target name ("mars") never switches equipment
             int gdir = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT)
                            ? -1 : 1;
-            // mouse wheel at the eyepiece = change power (shift: focus)
+            // mouse wheel at the eyepiece = the focuser knob (you focus
+            // constantly, you swap glass rarely); shift+wheel changes power
             float ewheel = in_eyepiece && !goto_open && !eps.sketch_open
                                ? GetMouseWheelMove() : 0;
             if (!goto_open && IsKeyPressed(KEY_H)) help_open = !help_open;
             bool swap_ep = !goto_open && IsKeyPressed(KEY_E);
-            if (ewheel != 0 && gdir > 0) swap_ep = true;
+            if (ewheel != 0 && gdir < 0) swap_ep = true;
             if (swap_ep) {
                 int d = ewheel != 0 ? (ewheel > 0 ? 1 : -1) : gdir;
                 ep_i = next_owned(sv.owned_eps, ep_i, OPTICS_NEYEPIECES, d);
                 gear.ep = &OPTICS_EYEPIECES[ep_i];
                 eyepiece_on_swap(&eps, (unsigned)(ep_i * 7919 + scope_i));
             }
-            if (ewheel != 0 && gdir < 0) { // shift+wheel: rack the focuser
+            if (ewheel != 0 && gdir > 0) { // wheel: rack the focuser
                 eps.focus_pos += ewheel > 0 ? 0.03f : -0.03f;
                 if (eps.focus_pos < 0) eps.focus_pos = 0;
                 if (eps.focus_pos > 1) eps.focus_pos = 1;
@@ -3172,8 +3173,8 @@ int game_run(Config *cfg, Catalog *cat) {
                 static const char *EH[] = {
                     "TAB / ESC  back to the chart",
                     "W A S D    or arrows: nudge",
-                    "wheel      change eyepiece (power)",
-                    "shift+wheel focus   ([ ] too)",
+                    "wheel      focus   ([ ] too)",
+                    "shift+wheel change eyepiece (power)",
                     "mouse      your gaze - look beside",
                     "           faint things (averted vision)",
                     "click      note a detail you can see",

@@ -275,7 +275,7 @@ first-light-sandbox-demo; the normal build is byte-for-byte unaffected).
 ## 17. Controls streamline (new)
 - [ ] H toggles a context-aware controls card (chart vs eyepiece); the help
       lines in both views mention it. STARGAZER_HELP=1 opens it for shots.
-- [ ] Eyepiece: mouse wheel cycles eyepieces, shift+wheel racks focus,
+- [ ] Eyepiece: mouse wheel racks focus, shift+wheel cycles eyepieces,
       arrow keys nudge like WASD.
 - [ ] Shift reverses all gear cycles (E/T/F), G opens GoTo (mount 3, chart).
 - [ ] With the GoTo dialog open, typing target names never fires gear or

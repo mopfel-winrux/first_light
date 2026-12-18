@@ -30,8 +30,8 @@ Chart: **TAB** eyepiece · **right-click** aim the finder · **drag/wheel** pan/
 **SPACE** pause · **E/T/F/M** cycle eyepiece/scope/filter/mount (shift = backwards) ·
 **G** GoTo · **F11** fullscreen.
 
-Eyepiece: **WASD or arrows** nudge · **wheel** change eyepiece (power) ·
-**shift+wheel** or **[ ]** focus · **mouse** is your gaze (averted vision is real) ·
+Eyepiece: **WASD or arrows** nudge · **wheel** is the focuser knob (**[ ]** too) ·
+**shift+wheel** change eyepiece (power) · **mouse** is your gaze (averted vision is real) ·
 **click** a detail you can actually see to note it · **L** log.
 
 ## Things worth knowing
