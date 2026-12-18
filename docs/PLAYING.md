@@ -37,8 +37,14 @@ your own.
   them (your mouse is your gaze).
 - **Moonlight ruins galaxies — so observe the Moon.** Craters are dramatic
   along the terminator; each night lights a different set.
-- **Log everything.** First-time logs pay 5x. The detail quiz pays up to 2x
-  more — but only for details you can actually see with your gear tonight.
+- **Log everything — but really look first.** First-time logs pay 5x, and a
+  glimpse is not an observation: barely-detected objects pay a fraction.
+  While you dwell, details fade in at the eyepiece (some only under averted
+  vision) — click the ones you can actually see to raise the log's quality,
+  up to 2x. Guessing costs you.
+- **Sketch it.** The Sketch button during a dwell opens a freehand pad over
+  the live view. A sketch attached to a log pays a little more, shows in the
+  journal, and exports to PNG.
 - **Chase your personal bests.** Re-logging an object pays real RP again when
   the view beats your best ever — bigger scope, darker sky, steadier night.
 - **Check the calendar before you plan.** Every night has a featured target
@@ -52,14 +58,28 @@ your own.
   the ground sheds heat, then often steadies in the small hours — watch the
   live seeing readout, and save the doubles and planets for late.
 - **The night is a budget.** Chart time never crawls: watch the DARK REMAINING
-  clock and the moonrise countdown. At dawn you get a summary card — and a
-  streak bonus that grows with consecutive nights observed (skip and it resets).
+  clock and the moonrise countdown. SPACE pauses when you need to think. At
+  dawn you get a summary card with your best catch and tomorrow's reasons to
+  come back. Nobody counts streaks — only your lifetime nights under the stars.
+- **Nights have moods.** Dew creeps onto unheated optics, batteries sag in the
+  cold, headlights wreck your dark adaption, satellites cross the field. A dew
+  heater is cheap. So is patience.
+- **Jupiter keeps a schedule.** Great Red Spot transits and Galilean moon
+  events get a calendar badge (j) and pay a bonus; favorable lunar librations
+  highlight limb features for a week at a time; comets have names and arcs.
 - **Club membership is booked, not owned.** Dark-site trips cost fuel money;
   club scope nights are reserved 2+ nights ahead, before the forecast firms up.
   Clouded out? You get a rain-check voucher.
 - **Work the programs.** The journal's Programs tab tracks observing programs
   (Messier 25/50/110, lunar, doubles, and more) with RP awards and certificates.
-  Finish all 110 Messiers and something special happens.
+  Finish all 110 Messiers and something special happens — and the Caldwell and
+  Herschel lists open after it. The Stats tab sums up your whole logbook.
+- **Finish the logbook.** The 60mm came from P. Steffes, and their half-done
+  Messier list came with it. Their notes wait in the journal under the objects
+  they logged. Someone should finish it.
+- **Two doors on the menu.** MESSIER MARATHON is the real March ritual as a
+  one-night score attack — all 110, dusk order matters, one try, your saves
+  untouched. JUST OBSERVE is tonight's actual sky with no clock and no score.
 
 ## Files
 
