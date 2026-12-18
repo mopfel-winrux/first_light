@@ -150,12 +150,8 @@ fn addApp(
                 .flags = plat_flags,
                 .language = .objective_c,
             });
-            if (b.sysroot) |sr| {
-                // cross-arch macOS builds need the SDK spelled out
-                mod.addFrameworkPath(.{ .cwd_relative = b.fmt("{s}/System/Library/Frameworks", .{sr}) });
-                mod.addLibraryPath(.{ .cwd_relative = b.fmt("{s}/usr/lib", .{sr}) });
-                mod.addSystemIncludePath(.{ .cwd_relative = b.fmt("{s}/usr/include", .{sr}) });
-            }
+            // macOS builds are native-only (CI uses a mac runner); zig 0.17
+            // removed --sysroot, which cross-arch SDK builds would need.
             mod.linkFramework("Cocoa", .{});
             mod.linkFramework("IOKit", .{});
             mod.linkFramework("CoreVideo", .{});
