@@ -49,9 +49,9 @@ typedef struct {
 } ShopItem;
 
 static const ShopItem SHOP[] = {
-    { IT_SCOPE, 10, 150,  "grab-and-go: huge fields, both eyes" },
-    { IT_SCOPE, 11, 400,  "big binos: comet & Milky Way sweeper" },
-    { IT_SCOPE, 0, 600,   "your first telescope (25+10mm eyepieces included)" },
+    { IT_SCOPE, 10, 400,  "grab-and-go: huge fields, both eyes" },
+    { IT_SCOPE, 11, 700,  "big binos: comet & Milky Way sweeper" },
+    { IT_SCOPE, 0, 1500,  "your first telescope (25+10mm eyepieces included)" },
     { IT_SCOPE, 1, 900,   "sharper glass, wider fields" },
     { IT_SCOPE, 2, 1600,  "first real aperture jump" },
     { IT_SCOPE, 3, 2800,  "the classic light bucket" },
@@ -698,10 +698,10 @@ static int first_steps(const Catalog *cat, const Save *sv, const Journal *jr,
     static const char *STEPS[7] = {
         "Click a ? on the chart and trace your first constellation",
         "Center something in your view and log it (dwell ring -> Log)",
-        "Trace constellations to afford the 7x50 binoculars (150 RP)",
+        "Trace constellations to afford the 7x50 binoculars (400 RP)",
         "Log three different objects",
         "Sweep the Moon and log a mare",
-        "Save up for your first telescope (600 RP)",
+        "Save up for your first telescope (1500 RP)",
         "Split a double star (try Albireo or Mizar at high power)",
     };
     // tonight's guaranteed spectacle, if any (cached per night)

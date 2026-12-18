@@ -54,11 +54,11 @@ void journal_init(Journal *j, const char *path) {
     j->dwell_need_s = 20.0;
     j->best_view_frac = 0.5;
     j->special_mult = 2.5f;
-    j->rp_glimpse_vis = 0.45f;
-    j->rp_seen_vis = 0.80f;
+    j->rp_glimpse_vis = 0.90f; // fallback defaults; config.c is the source
+    j->rp_seen_vis = 1.60f;    // of truth (pacing package, 2026-12-18)
     j->rp_glimpse_frac = 0.35f;
     j->rp_seen_frac = 0.70f;
-    j->rp_multiplier = 1.0;
+    j->rp_multiplier = 0.5;
     snprintf(j->path, sizeof j->path, "%s", path);
     FILE *f = fopen(path, "r");
     if (!f) return;

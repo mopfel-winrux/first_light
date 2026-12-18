@@ -73,6 +73,11 @@ int main(int argc, char **argv) {
     const char *lg = "test_obs_log.csv";
     remove(lg);
     journal_init(&j, lg); // fresh empty logbook
+    // Pin the tier thresholds the arithmetic below was computed against —
+    // these checks test the MECHANISM; live tuning is config.c's business.
+    j.rp_glimpse_vis = 0.45f;
+    j.rp_seen_vis = 0.80f;
+    j.rp_multiplier = 1.0;
     Dso m42;
     memset(&m42, 0, sizeof m42);
     snprintf(m42.id, sizeof m42.id, "M42");

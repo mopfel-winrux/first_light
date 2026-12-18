@@ -642,9 +642,9 @@ static bool item_useful(int kind, int index) {
 
 typedef struct { int kind, index; long price; const char *name; } SimShop;
 static const SimShop SHOP[] = {
-    { 0, 10, 150, "7x50 binoculars" },
-    { 0, 11, 400, "15x70 binoculars" },
-    { 0, 0, 600,  "60mm f/12 achromat" },
+    { 0, 10, 400, "7x50 binoculars" },
+    { 0, 11, 700, "15x70 binoculars" },
+    { 0, 0, 1500, "60mm f/12 achromat" },
     { 0, 1, 900,  "80mm f/7.5 ED refractor" },
     { 0, 2, 1600, "114mm f/8 Newtonian" },
     { 0, 3, 2800, "150mm f/8 Dobsonian" },

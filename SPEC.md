@@ -366,6 +366,9 @@ the CSV ledger wherever possible), accuracy contract is non-negotiable.
   model over dso.csv); missing SPEC items added (observing chair +0.2 lim mag, dew heater
   flag, #21 orange filter as a real filter entry); `drift_multiplier`, `seeing_strength`,
   `rp_multiplier` config keys wired; settings.cfg header no longer promises F5 in the game.
+  Pacing package (ruled 2026-12-18, year-sim verified): tier thresholds 0.9/1.6,
+  `rp_multiplier` default 0.5, first rungs repriced 400/700/1500 — lands EQ ~n12,
+  club ~n25, GoTo ~n51, 250mm ~n183, year ≈52.6k RP vs 40.75k shop.
 - **A4 Ledger overflow fix.** Streak/bonus awards stop consuming dedup ids; ledger capacity
   raised and `logged_add` failure made loud + safe (no re-award loops). Regression test in
   test_journal.

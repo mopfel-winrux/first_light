@@ -31,14 +31,18 @@ void config_defaults(Config *c) {
     // catalog at 2.5x base); 0.25 keeps the "best view yet" moment at 1.25x.
     c->best_view_frac = 0.25;
     c->special_mult = 2.5;
-    c->rp_glimpse_vis = 0.45;
-    c->rp_seen_vis = 0.80;
+    // Pacing package (year-sim verified, ruled 2026-12-18): thresholds at
+    // 0.9/1.6 mean a view must be comfortably held before it pays full value,
+    // and rp_multiplier 0.5 halves the global scale. With the repriced first
+    // rungs this lands each gear tier after ~15-25 good nights (SPEC 14 A3).
+    c->rp_glimpse_vis = 0.90;
+    c->rp_seen_vis = 1.60;
     // View-quality fractions read literally: journal_log_i clamps the
     // "harder sightings pay more" bonus to the seen tier, so a glimpse
     // really pays 35% (the year-sim caught the bonus cancelling the cut).
     c->rp_glimpse_frac = 0.35;
     c->rp_seen_frac = 0.70;
-    c->rp_multiplier = 1.0;
+    c->rp_multiplier = 0.5;
     c->drift_multiplier = 1.0;
     c->seeing_strength = 1.0;
 }

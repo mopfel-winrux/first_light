@@ -15,8 +15,8 @@
 // Defaults mirrored from config_defaults()/journal_init().
 #define AVERTED_GAIN 0.6f
 #define DSO_VIS_OFFSET 0.3f
-#define GLIMPSE_VIS 0.45f
-#define SEEN_VIS 0.80f
+#define GLIMPSE_VIS 0.90f // mirror config.c defaults (pacing package)
+#define SEEN_VIS 1.60f
 
 typedef struct {
     const char *label;
