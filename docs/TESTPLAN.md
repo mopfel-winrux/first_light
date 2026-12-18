@@ -210,6 +210,39 @@ Setup: copy `zig-out/first-light/` to the test machine. Fresh start = delete
       STARGAZER_MARATHON_SKIP_MIN=N starts N sim-minutes past dusk
       (combine with STARGAZER_SHOT / STARGAZER_AUTOEND as usual).
 
+## 15. QoL sweep (SPEC 14 C5 — new)
+- [ ] GoTo slews to everything: M13 still works; "jupiter", "moon", "albireo"
+      (any case, name prefix — "jup", "alb") slew too; the active comet
+      answers by name while one is in the sky. Below-horizon targets refuse
+      with the resolved name; unknown text says "nothing by that name".
+- [ ] Shop purchase confirm: first click on Buy arms the button ("Really buy
+      for N RP?"), a second click within ~3 s buys (purchase sting plays
+      then); the arm lapses quietly, and moving the selection disarms.
+- [ ] Journal gains a Stats tab: lifetime/spent/in-hand RP, nights under the
+      stars, logs + distinct objects, per-type counts, first log, best
+      single night, "old friend". All numbers re-derive from the CSV alone
+      (delete nothing, restart, same numbers).
+- [ ] Recent observations are humanized: date / id / +RP / note columns,
+      newest first, ~8 rows; a RECOVERY or award row shows date + note + RP,
+      never the raw CSV line.
+- [ ] Journal button in the session bar (chart view, not in a marathon):
+      opens the journal mid-night, Back to session returns; the clock keeps
+      running in there (pause first with SPACE to stop it). Sound/ambience/
+      music volume rows sit at the bottom of the in-session journal.
+- [ ] Calendar: when tonight is >=60% cloud and an unlearned constellation
+      is up at ~22:00, the night panel offers "Study the charts" -> the
+      trace mini-game, returning to the calendar; the trace award lands in
+      the ledger (dated tonight) without a session.
+- [ ] Calendar: after dismissing the dawn summary, the tonight panel shows
+      "last night: N logs, +N RP" (ledger-derived).
+- [ ] F11 toggles fullscreen anywhere; the Settings row does the same;
+      `fullscreen` persists in settings.cfg and applies at startup; leaving
+      fullscreen restores the configured window size.
+- [ ] Env hooks: STARGAZER_JOURNAL=stats|session, STARGAZER_SHOP=1 (+
+      STARGAZER_BUYARM=1 arms the first buyable row), STARGAZER_GOTO=<text>
+      (opens the dialog at frame 5, slews at frame 10; also skips the
+      alignment screen).
+
 ## Known gaps — do not file as bugs (M4 remainder)
 - Lunar surface features & terminator gameplay not yet in (Moon is a smooth
   phase disk); events (meteors/ISS/comets), dark-site trips, club scopes and
