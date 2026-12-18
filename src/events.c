@@ -240,9 +240,11 @@ int events_libration_features(long night, char ids[][16], int max) {
 bool events_comet_story(long night, char *line, int cap) {
     // The apparition arc, named. Same cycle math as events_comet; the name
     // is presentation only — ledger ids stay the stable "Comet NNx" form.
+    // No overlap with the club roster or the mentor: comet discoverers
+    // are strangers from far away, as they should be.
     static const char *SURNAMES[12] = {
-        "Tanaka", "Alvarez", "Kowalski", "Chen",  "Novak",  "Okafor",
-        "Silva",  "Moreau",  "Petrov",   "Hale",  "Bakshi", "Lindqvist",
+        "Tanaka", "Ferreira", "Kowalski", "Diaz",  "Novak",  "Mbeki",
+        "Silva",  "Moreau",   "Petrov",   "Hale",  "Bakshi", "Lindqvist",
     };
     double jd = night + 0.6;
     long cyc = (long)((jd - 2460000.0) / 120.0);
